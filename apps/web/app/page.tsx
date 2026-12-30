@@ -1,6 +1,7 @@
 'use client';
 import {useCallback,useEffect,useMemo,useState,type ChangeEvent} from 'react';
 import {authClient} from '../lib/supabase';
+import {normalizeVietnamesePhone,isValidEmail} from '../../../packages/core/src/auth';
 import {useAuthIdentity} from './components/AuthGate';
 import {parseQuickEntry} from '../../../packages/core/src/index';
 import {
@@ -53,6 +54,10 @@ export default function Home(){
  const [bankHolder,setBankHolder]=useState('');
  const [name,setName]=useState('');
  const [discoverable,setDiscoverable]=useState(false);
+ const [contactPhone,setContactPhone]=useState('');
+ const [phoneOtp,setPhoneOtp]=useState('');
+ const [newEmail,setNewEmail]=useState('');
+ const [phoneVerified,setPhoneVerified]=useState(false);
  const [loading,setLoading]=useState(false);
  const [busy,setBusy]=useState(false);
  const [message,setMessage]=useState('');
@@ -91,6 +96,12 @@ export default function Home(){
    const [p,g,f,r,inv]=await Promise.all([myProfile(client,userId),listGroups(client),listFriends(client,userId),listFriendRequests(client),listGroupInvites(client,userId)]);
    if(!active)return;setProfile(p);setName(p.display_name);setDiscoverable(p.discoverable);
    setGroups(g);setFriends(f);setFriendRequests(r);setGroupInvites(inv);setGroupId(g[0]?.id||'');
+   const {data:authUser}=await client.auth.getUser();
+   const {data:authUser}=await client.auth.getUser();
+   if(active&&authUser.user){
+     setContactPhone(authUser.user.phone||'');
+     setPhoneVerified(Boolean(authUser.user.phone_confirmed_at));
+   }
   }catch(e){if(active)messageBox(e instanceof Error?e.message:'Không tải được tài khoản',true);}
   finally{if(active)setLoading(false);}
  })();return()=>{active=false;};},[client,userId]);
@@ -242,6 +253,29 @@ export default function Home(){
    {tab==='profile'&&<>
     <section className="panel"><h2>Hồ sơ của bạn</h2><p>Email đăng nhập: <b>{email||'Số điện thoại'}</b></p>
      <label>Tên hiển thị<input maxLength={80} value={name} onChange={e=>setName(e.target.value)}/></label>
+     <label>Số điện thoại xác minh<input type="tel" placeholder="09xxxxxxxx" value={contactPhone} onChange={e=>{setContactPhone(e.target.value);setPhoneVerified(false);}}/></label>
+     <p className="hint">{phoneVerified?'Đã xác minh số điện thoại.':'Muốn tìm bạn qua số điện thoại, cần xác minh bằng mã SMS.'}</p>
+     <div className="actions"><button className="soft" disabled={busy} onClick={()=>void run(async()=>{
+       const formatted=normalizeVietnamesePhone(contactPhone);
+       if(!formatted)throw new Error('Số điện thoại Việt Nam không hợp lệ.');
+       const {error}=await client.auth.updateUser({phone:formatted});
+       if(error)throw error;
+     },'Đã yêu cầu xác minh số điện thoại. Kiểm tra tin nhắn SMS.')}>Gửi SMS xác minh số điện thoại</button></div>
+     <label>Mã OTP số điện thoại<input inputMode="numeric" value={phoneOtp} onChange={e=>setPhoneOtp(e.target.value)} placeholder="Mã trong tin nhắn"/></label>
+     <button className="soft" disabled={busy||!phoneOtp.trim()} onClick={()=>void run(async()=>{
+       const formatted=normalizeVietnamesePhone(contactPhone);
+       if(!formatted||!/^\d{4,8}$/.test(phoneOtp))throw Error('Số điện thoại hoặc mã OTP không hợp lệ.');
+       const {error}=await client.auth.verifyOtp({phone:formatted,token:phoneOtp,type:'phone_change'});
+       if(error)throw error;
+       setPhoneOtp('');setPhoneVerified(true);
+     },'Đã xác minh số điện thoại.')}>Xác nhận số điện thoại</button>
+     <label>Đổi địa chỉ Gmail/Email<input type="email" value={newEmail} onChange={e=>setNewEmail(e.target.value)} placeholder="Email mới"/></label>
+     <button className="soft" disabled={busy||!newEmail.trim()} onClick={()=>void run(async()=>{
+       if(!isValidEmail(newEmail))throw Error('Địa chỉ email không hợp lệ.');
+       const {error}=await client.auth.updateUser({email:newEmail.trim().toLowerCase()});
+       if(error)throw error;
+       setNewEmail('');
+     },'Đã gửi yêu cầu đổi email. Xác minh email theo hướng dẫn trước khi dùng địa chỉ mới.')}>Gửi xác minh email mới</button>
      <label className="checkboxLabel"><input type="checkbox" checked={discoverable} onChange={e=>setDiscoverable(e.target.checked)}/> Cho phép tìm và kết bạn qua email/số điện thoại đã xác minh</label>
      <button className="primary" onClick={()=>void run(async()=>{await saveProfile(client,userId,name,discoverable);setProfile(await myProfile(client,userId));},'Đã cập nhật hồ sơ.')}>Lưu hồ sơ</button>
     </section><section className="panel"><h2>QR ngân hàng nhận tiền</h2>
