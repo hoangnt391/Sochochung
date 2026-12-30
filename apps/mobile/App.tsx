@@ -59,7 +59,7 @@ export default function App(){
    if(!valid)throw new Error('Kiểm tra các dòng thiếu tên hoặc giá tiền.');
    const id='bill-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,7);
    const bill:Bill={...fromQuickText(raw,actor,checked,date,id),store,note,receiptUri:receipt||undefined};
-   setState(old=>insertBill(old,actor,bill));
+   setState(insertBill(state,actor,bill));
    setSelectedId(bill.id);setTab('bills');setRaw('');setNote('');setReceipt('');
    Alert.alert('Đã thêm bill',price(billTotal(bill))+' · người mua: '+actor);
   }catch(e){err(e);}
@@ -68,13 +68,13 @@ export default function App(){
   if(!currentTransfer)return;
   try {
    const money=Number(payAmount.replace(/[.,\s]/g,''))||currentTransfer.amount;
-   setState(old=>createPayment(old,actor,{id:'pay-'+Date.now().toString(36),recipientId:currentTransfer.to,amount:money,method,createdAt:fresh()}));
+   setState(createPayment(state,actor,{id:'pay-'+Date.now().toString(36),recipientId:currentTransfer.to,amount:money,method,createdAt:fresh()}));
    setPayAmount('');
    Alert.alert('Đang chờ xác nhận','Bên nhận phải kiểm tra và xác thực trước khi trừ công nợ.');
   }catch(e){err(e);}
  }
  function verify(id:string,amountReceived:number){
-  try{setState(old=>decidePayment(old,actor,id,amountReceived,fresh()));Alert.alert('Đã ghi nhận','Công nợ được tính lại theo số tiền thực nhận.');}catch(e){err(e);}
+  try{setState(decidePayment(state,actor,id,amountReceived,fresh()));Alert.alert('Đã ghi nhận','Công nợ được tính lại theo số tiền thực nhận.');}catch(e){err(e);}
  }
  function row(left:string,right:string,good=false){return <View style={styles.line}><Text style={styles.muted}>{left}</Text><Text style={[styles.bold,good&&{color:GREEN}]}>{right}</Text></View>;}
  function heading(text:string){return <Text style={styles.heading}>{text}</Text>;}
