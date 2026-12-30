@@ -34,6 +34,8 @@ test('nhập nhanh nhiều dòng, cộng tiền 145.000đ, giữ bill sau tải 
   await expect(page.getByRole('heading',{name:'Thêm bill mới'})).toBeVisible();
   await page.getByLabel('Nhập tự do, mỗi dòng một khoản').fill('60k trả\n35k trứng\n5k hành hoa\n10k mắm tôm\n15k đậu\n20k tương ớt');
   await expect(page.getByText('145.000đ').first()).toBeVisible();
+  // A payer is not automatically a beneficiary: explicitly select at least one member.
+  await page.getByRole('checkbox').first().check();
   await page.getByRole('button',{name:'Lưu bill mới'}).click();
   await expect(page.getByRole('heading',{name:'Danh sách bill'})).toBeVisible();
   await expect(page.getByText('145.000đ').first()).toBeVisible();
