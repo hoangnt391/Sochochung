@@ -5,6 +5,7 @@ import {File} from 'expo-file-system';
 import {MobileAuthGate} from './Auth';
 import {mobileAuth} from './supabase';
 import {parseQuickEntry} from '../../packages/core/src/index';
+import {isValidEmail,normalizeVietnamesePhone} from '../../packages/core/src/auth';
 import {
  myProfile,saveProfile,findContact,listFriendRequests,listFriends,requestFriend,respondFriend,
  listGroups,createGroup,listMembers,inviteFriend,listGroupInvites,respondGroupInvite,
@@ -68,6 +69,10 @@ function LiveApp({identity}:{identity:Identity}){
  const [holder,setHolder]=useState('');
  const [myName,setMyName]=useState('');
  const [discoverable,setDiscoverable]=useState(false);
+ const [myPhone,setMyPhone]=useState('');
+ const [otp,setOtp]=useState('');
+ const [newEmail,setNewEmail]=useState('');
+ const [phoneVerified,setPhoneVerified]=useState(false);
  const [loading,setLoading]=useState(true);
  const [busy,setBusy]=useState(false);
  const active=groups.find(g=>g.id===groupId);
@@ -106,6 +111,8 @@ function LiveApp({identity}:{identity:Identity}){
    if(!mounted)return;
    setProfile(p);setMyName(p.display_name);setDiscoverable(p.discoverable);
    setGroups(g);setFriends(f);setRequests(r);setInvites(i);setGroupId(g[0]?.id||'');
+   const {data:authUser}=await client.auth.getUser();
+   if(mounted&&authUser.user){setMyPhone(authUser.user.phone||'');setPhoneVerified(Boolean(authUser.user.phone_confirmed_at));}
   }catch(e){if(mounted)Alert.alert('Lỗi tải tài khoản',e instanceof Error?e.message:'Hãy kiểm tra mạng.');}
   finally{if(mounted)setLoading(false);}
   })();return()=>{mounted=false;};
@@ -154,6 +161,27 @@ function LiveApp({identity}:{identity:Identity}){
   if(tab==='profile')return <>
    <Card>{heading('Hồ sơ tài khoản')}{formInput('Tên hiển thị',myName,setMyName)}
     <Text style={styles.hint}>Email/SĐT đăng nhập: {email||'Số điện thoại'}</Text>
+    {formInput('Số điện thoại để xác minh',myPhone,value=>{setMyPhone(value);setPhoneVerified(false);},{placeholder:'0912 345 678'})}
+    <Text style={styles.hint}>{phoneVerified?'Đã xác minh số điện thoại.':'Chỉ tìm được bằng số điện thoại sau khi xác minh SMS.'}</Text>
+    <Button secondary disabled={busy} onPress={()=>void run(async()=>{
+      const phone=normalizeVietnamesePhone(myPhone);
+      if(!phone)throw Error('Số điện thoại Việt Nam không hợp lệ.');
+      const {error}=await client.auth.updateUser({phone});
+      if(error)throw error;
+    },'Đã gửi yêu cầu xác minh số điện thoại. Kiểm tra SMS.')}>Gửi SMS xác minh</Button>
+    {formInput('Mã OTP trong SMS',otp,setOtp,{keyboardType:'numeric'})}
+    <Button secondary disabled={!otp.trim()||busy} onPress={()=>void run(async()=>{
+      const phone=normalizeVietnamesePhone(myPhone);
+      if(!phone||!/^\d{4,8}$/.test(otp.trim()))throw Error('Số điện thoại hoặc OTP không hợp lệ.');
+      const {error}=await client.auth.verifyOtp({phone,token:otp.trim(),type:'phone_change'});
+      if(error)throw error;setOtp('');setPhoneVerified(true);
+    },'Đã xác minh số điện thoại.')}>Xác nhận SMS</Button>
+    {formInput('Đổi Email/Gmail',newEmail,setNewEmail,{keyboardType:'email-address',placeholder:'Email mới'})}
+    <Button secondary disabled={!newEmail.trim()||busy} onPress={()=>void run(async()=>{
+      if(!isValidEmail(newEmail))throw Error('Email không hợp lệ.');
+      const {error}=await client.auth.updateUser({email:newEmail.trim().toLowerCase()});
+      if(error)throw error;setNewEmail('');
+    },'Đã gửi thư xác minh email mới.')}>Xác minh email mới</Button>
     <Choice title="Cho phép tìm tôi bằng email hoặc số điện thoại đã xác minh" checked={discoverable} onPress={()=>setDiscoverable(x=>!x)}/>
     <Button disabled={busy} onPress={()=>void run(async()=>{await saveProfile(client,userId,myName,discoverable);setProfile(await myProfile(client,userId));},'Đã lưu hồ sơ.')}>Lưu hồ sơ</Button>
    </Card>
