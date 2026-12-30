@@ -63,7 +63,7 @@ export default function Home(){
  const lines=state.bills.filter(b=>filter==='all'||filter==='day'&&b.date===today()||filter==='month'&&b.date.slice(0,7)===today().slice(0,7));
  const titles:Record<Page,string>={home:'Trang chủ',bills:'Danh sách bill',new:editing?'Sửa bill':'Thêm bill mới',debt:'Công nợ',group:'Bạn bè & Nhóm',profile:'Trang cá nhân'};
  const menu:[Page,string][]=[['home','⌂ Trang chủ'],['bills','▤ Đi chợ'],['new','＋ Thêm bill'],['debt','⇄ Công nợ'],['group','♧ Nhóm'],['profile','⚙ Cá nhân']];
- return <main className="shell"><aside className="sidebar">
+ return <main data-ready={ready?'true':'false'} className="shell"><aside className="sidebar">
   <div className="logo">🛒 <span>Sổ Chợ Chung</span></div><div className="sideline">Bản thử nghiệm · Web</div>
   <nav aria-label="Điều hướng">{menu.map(([key,label])=><button key={key} className={'navItem '+(page===key?'active':'')} onClick={()=>key==='new'?resetForm():changePage(key)}>{label}</button>)}</nav>
   <div className="sidefoot">Nhóm: <b>{state.name}</b><div>Đang xem: <b>{actor}</b></div></div>
