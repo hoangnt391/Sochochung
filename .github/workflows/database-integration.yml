@@ -1,0 +1,43 @@
+name: PostgreSQL RLS Integration
+on:
+  push:
+    branches: [main, 'dev/**']
+    paths:
+      - 'supabase/**'
+      - '.github/workflows/database-integration.yml'
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: postgres-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: sochochung
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d sochochung"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGPORT: '5432'
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: sochochung
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bootstrap mock Supabase auth/storage schemas
+        run: psql -v ON_ERROR_STOP=1 -f supabase/tests/bootstrap.sql
+      - name: Apply real Supabase migration
+        run: psql -v ON_ERROR_STOP=1 -f supabase/migrations/202612310001_core.sql
+      - name: Verify RLS, friends, groups, bills and partial confirmation
+        run: psql -v ON_ERROR_STOP=1 -f supabase/tests/core-smoke.sql
