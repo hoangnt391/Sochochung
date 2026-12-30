@@ -6,6 +6,7 @@ on:
     paths:
       - 'apps/mobile/**'
       - 'packages/core/**'
+      - 'supabase/**'
       - 'package.json'
       - '.github/workflows/android-apk.yml'
 permissions:
@@ -22,6 +23,8 @@ jobs:
       CI: '1'
       EXPO_NO_TELEMETRY: '1'
       JAVA_TOOL_OPTIONS: '-Xmx4g'
+      EXPO_PUBLIC_SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+      EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -38,6 +41,17 @@ jobs:
           test -d "${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           echo "SDK at ${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           ls "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools"
+      - name: Require configured live backend (no more fake/demo builds)
+        run: |
+          if [ -z "$EXPO_PUBLIC_SUPABASE_URL" ] || [ -z "$EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY" ]; then
+            echo "::error::Missing GitHub Actions variables SUPABASE_URL or SUPABASE_PUBLISHABLE_KEY."
+            echo "::error::Create and migrate the Supabase project first. Do not publish a nonfunctional APK."
+            exit 1
+          fi
+          if [[ "$EXPO_PUBLIC_SUPABASE_URL" != https://*.supabase.co ]]; then
+            echo "::error::SUPABASE_URL must be a valid project URL."
+            exit 1
+          fi
       - name: Install JavaScript dependencies
         run: npm install --no-audit --no-fund
       - name: Check bill and debt logic
