@@ -1,5 +1,6 @@
 import type {SupabaseClient} from '@supabase/supabase-js';
 import {parseQuickEntry} from './index.ts';
+import {normalizeVietnamesePhone} from './auth.ts';
 
 export type Uid=string;
 export type Member={user_id:Uid;name:string};
@@ -27,7 +28,7 @@ export async function saveProfile(client:SupabaseClient,id:Uid,name:string,disco
  if(error)throw new Error(error.message);
 }
 export async function findContact(client:SupabaseClient,contact:string):Promise<Pick<Profile,'id'|'display_name'>[]>{
- const {data,error}=await client.rpc('find_user_by_contact',{p_contact:contact.trim()});
+ const {data,error}=await client.rpc('find_user_by_contact',{p_contact:normalizeVietnamesePhone(contact)||contact.trim()});
  return (unwrap(data,error) as {user_id:string;display_name:string}[]).map(x=>({id:x.user_id,display_name:x.display_name}));
 }
 export async function listFriendRequests(client:SupabaseClient):Promise<FriendRequest[]>{
