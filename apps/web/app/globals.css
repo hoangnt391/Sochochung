@@ -8,3 +8,26 @@
   .content{padding-bottom:130px}
   .tablewrap{max-width:100%}
 }
+
+/* Authentication screens. Accessible on 320px phones as well as desktop. */
+.authPage{min-height:100dvh;background:linear-gradient(140deg,#e1f1e7,#f6faf7);display:flex;align-items:center;justify-content:center;padding:26px 14px;overflow-x:hidden}
+.authCard{width:min(460px,100%);padding:clamp(20px,5vw,34px);background:#fff;border:1px solid #dceade;border-radius:20px;box-shadow:0 14px 50px #184a2a12;color:#18372b}
+.authBrand{font-size:20px;font-weight:850;color:#176b4d;margin-bottom:22px}
+.authCard h1{font-size:25px;margin:0 0 8px;font-weight:850}
+.authSub{font-size:13px;color:#596f62;line-height:1.55;margin-bottom:17px}
+.authTabs{display:grid;grid-template-columns:1fr 1fr;gap:7px;padding:5px;border-radius:12px;background:#eef4ef;margin:18px 0}
+.authTabs button{padding:11px;min-height:44px;border:0;border-radius:10px;background:transparent;color:#486758;font-weight:800}
+.authTabs button.chosen{background:white;color:#176b4d;box-shadow:0 1px 6px #16372520}
+.authCard label{display:block;font-size:13px;font-weight:750;margin:12px 0}
+.authCard input{min-height:48px;margin-top:7px;width:100%;font-size:16px}
+.authCard button{min-height:44px}
+.authSubmit{width:100%;margin-top:12px}
+.authLinks{display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;margin:14px 0}
+.authLinks button{background:none;border:0;color:#176b4d;font-weight:750;padding:8px 0;text-align:left}
+.authWarning,.authError,.authSuccess{padding:12px;border-radius:10px;font-size:13px;line-height:1.55;margin:12px 0}
+.authWarning{background:#fff5df;color:#664916;border:1px solid #f2dba5}
+.authError{background:#fff0ed;color:#923428;border:1px solid #f5c7be}
+.authSuccess{background:#eaf7ee;color:#14643f;border:1px solid #b9dfc4}
+.authPreview{width:100%}
+.authHint{font-size:12px;color:#526b5c;line-height:1.65;margin-top:16px}
+@media(max-width:390px){.authCard{padding:19px 16px}.authCard h1{font-size:23px}.authLinks{gap:6px}}
