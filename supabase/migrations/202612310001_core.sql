@@ -203,7 +203,7 @@ returns uuid language plpgsql security definer set search_path='' as $$
 declare v_id uuid;
 begin
  if not public.is_owner(p_group) or not public.are_friends(auth.uid(),p_friend) then raise exception 'Chỉ trưởng nhóm được mời bạn bè';end if;
- if public.is_member(p_group,p_friend) then raise exception 'Bạn bè đã ở trong nhóm';end if;
+ if exists(select 1 from public.group_members where group_id=p_group and user_id=p_friend) then raise exception 'Bạn bè đã ở trong nhóm';end if;
  insert into public.group_invites(group_id,invited_by,recipient_id) values(p_group,auth.uid(),p_friend) returning id into v_id;
  return v_id;
 end $$;
