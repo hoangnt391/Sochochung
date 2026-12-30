@@ -1,14 +1,14 @@
-name: Android APK Preview
+name: Android Release APK
 on:
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: android-preview-${{ github.ref }}
+  group: android-release-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   build-apk:
-    name: Compile signed Android APK for testing
+    name: Build signed Android APK after quality gates
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -62,31 +62,39 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew :app:assembleRelease --no-daemon --stacktrace
-      - name: Sign and verify test APK
+      - name: Sign release APK using persistent owner-controlled key
         shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          RELEASE_DIR="apps/mobile/android/app/build/outputs/apk/release"
-          SOURCE_APK="$(find "$RELEASE_DIR" -maxdepth 1 -name '*release*.apk' ! -name '*preview*' -print -quit)"
-          if [ -z "$SOURCE_APK" ]; then
-            echo "Build produced no release APK"
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
+            echo "::error::Missing persistent Android signing secrets. Configure ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD."
+            echo "::error::Never create a random signing key each build: app updates would fail."
             exit 1
           fi
-          KEYSTORE="$RUNNER_TEMP/sochochung-preview.jks"
-          keytool -genkeypair -v -keystore "$KEYSTORE" -storepass android -keypass android -alias preview \
-            -keyalg RSA -keysize 2048 -validity 1825 -dname "CN=So Cho Chung Preview, O=Testing, C=VN"
+          RELEASE_DIR="apps/mobile/android/app/build/outputs/apk/release"
+          SOURCE_APK="$(find "$RELEASE_DIR" -maxdepth 1 -name '*release*.apk' ! -name 'sochochung.apk' -print -quit)"
+          test -n "$SOURCE_APK"
+          KEYSTORE="$RUNNER_TEMP/sochochung-release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          chmod 600 "$KEYSTORE"
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           LATEST_BUILD_TOOLS="$(ls "$SDK/build-tools" | sort -V | tail -1)"
           SIGNER="$SDK/build-tools/$LATEST_BUILD_TOOLS/apksigner"
-          TARGET="$RELEASE_DIR/sochochung-preview.apk"
-          "$SIGNER" sign --ks "$KEYSTORE" --ks-key-alias preview --ks-pass pass:android --key-pass pass:android \
+          TARGET="$RELEASE_DIR/sochochung.apk"
+          "$SIGNER" sign --ks "$KEYSTORE" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
             --out "$TARGET" "$SOURCE_APK"
           "$SIGNER" verify --verbose "$TARGET"
           test -s "$TARGET"
       - name: Upload APK for direct installation
         uses: actions/upload-artifact@v4
         with:
-          name: sochochung-android-preview-${{ github.sha }}
-          path: apps/mobile/android/app/build/outputs/apk/release/sochochung-preview.apk
+          name: sochochung-android-release-${{ github.sha }}
+          path: apps/mobile/android/app/build/outputs/apk/release/sochochung.apk
           if-no-files-found: error
           retention-days: 14
