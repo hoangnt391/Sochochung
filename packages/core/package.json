@@ -1,0 +1,13 @@
+{
+  "name": "@sochochung/core",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    "./index": "./src/index.ts",
+    "./store": "./src/store.ts"
+  },
+  "scripts": {
+    "test": "node --experimental-strip-types --test test/*.test.ts"
+  }
+}
