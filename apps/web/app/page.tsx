@@ -35,7 +35,7 @@ export default function Home(){
  const chosen=transfers.find(t=>t.from===actor);
  const pending=state.payments.filter(p=>p.status==='pending');
  const payerBill=state.bills.filter(b=>b.creatorId===actor).reduce((s,b)=>s+billTotal(b),0);
- function notify(fn:()=>void){try{fn();setMessage('');}catch(e){setMessage(e instanceof Error?e.message:'Không thực hiện được');}}
+ function notify(fn:()=>void){try{setMessage('');fn();}catch(e){setMessage(e instanceof Error?e.message:'Không thực hiện được');}}
  function changePage(p:Page){setPage(p);setMessage('');}
  function resetForm(){setEditing(null);setRaw('');setShop('Chợ dân sinh');setNote('');setDate(today());setPeople([actor]);changePage('new');}
  function startEdit(b:Bill){
@@ -47,18 +47,18 @@ export default function Home(){
    if(!valid)throw Error('Kiểm tra các dòng tên món và giá tiền.');
    const previous=state.bills.find(b=>b.id===editing);
    const bill:Bill={...fromQuickText(raw,previous?.creatorId??actor,people,date,editing??'bill-'+crypto.randomUUID()),store:shop,note};
-   setState(s=>editing?replaceBill(s,actor,bill):insertBill(s,actor,bill));
+   setState(editing?replaceBill(state,actor,bill):insertBill(state,actor,bill));
    setActive(bill.id);setEditing(null);setPage('bills');
   });
  }
  function pay(){
   if(!chosen)return;notify(()=>{
    const money=payValue.trim()?Number(payValue.replace(/[.,\s]/g,'')):chosen.amount;
-   setState(s=>createPayment(s,actor,{id:'pay-'+crypto.randomUUID(),recipientId:chosen.to,amount:money,method:mode,createdAt:new Date().toISOString()}));
+   setState(createPayment(state,actor,{id:'pay-'+crypto.randomUUID(),recipientId:chosen.to,amount:money,method:mode,createdAt:new Date().toISOString()}));
    setPayValue('');setMessage('Đã báo trả tiền. Bên nhận phải xác nhận trước khi trừ công nợ.');
   });
  }
- function verify(id:string,amount:number){notify(()=>{setState(s=>decidePayment(s,actor,id,amount,new Date().toISOString()));setMessage('Đã ghi nhận xác thực của bên nhận.');});}
+ function verify(id:string,amount:number){notify(()=>{setState(decidePayment(state,actor,id,amount,new Date().toISOString()));setMessage('Đã ghi nhận xác thực của bên nhận.');});}
  function onQr(file?:File){if(!file)return;if(!file.type.startsWith('image/')){setMessage('Vui lòng chọn tệp ảnh.');return;}if(file.size>350_000){setMessage('Chọn ảnh QR nhỏ hơn 350 KB để thử trên trình duyệt.');return;}const reader=new FileReader();reader.onload=()=>setQr(q=>({...q,[actor]:String(reader.result)}));reader.readAsDataURL(file);}
  const lines=state.bills.filter(b=>filter==='all'||filter==='day'&&b.date===today()||filter==='month'&&b.date.slice(0,7)===today().slice(0,7));
  const titles:Record<Page,string>={home:'Trang chủ',bills:'Danh sách bill',new:editing?'Sửa bill':'Thêm bill mới',debt:'Công nợ',group:'Bạn bè & Nhóm',profile:'Trang cá nhân'};
@@ -76,7 +76,7 @@ export default function Home(){
  {page==='bills'&&<><div className="toolbar"><div className="chips">{(['day','month','all'] as const).map((v,i)=><button key={v} className={'chip '+(filter===v?'selected':'')} onClick={()=>setFilter(v)}>{['Hôm nay','Tháng này','Tất cả'][i]}</button>)}</div><button className="primary" onClick={resetForm}>＋ Thêm bill</button></div>
  <div className="stat"><span>Tổng theo bộ lọc</span><strong>{format(lines.reduce((s,b)=>s+billTotal(b),0))}</strong><span>{lines.length} bill</span></div>
  <div className="tablewrap"><table><thead><tr><th>Ngày</th><th>Cửa hàng / Người mua</th><th>Người chia</th><th>Ghi chú</th><th className="right">Tổng tiền</th></tr></thead><tbody>{lines.slice().reverse().map(b=><tr key={b.id} className="clickrow" onClick={()=>setActive(active===b.id?null:b.id)}><td>{b.date}</td><td><b>{b.store||'Đi chợ'}</b><small>{b.creatorId}</small></td><td>{b.participants.join(', ')}</td><td>{b.note||'—'}</td><td className="right"><b>{format(billTotal(b))}</b></td></tr>)}</tbody></table></div>
- {active&&state.bills.filter(b=>b.id===active).map(b=><div className="panel" key={b.id}><h2>Chi tiết {b.store} · {b.date}</h2>{b.items.map((i,ix)=><div className="line" key={ix}><span>{i.name} · {i.quantity} món</span><b>{format(i.quantity*i.unitPrice)}</b></div>)}<div className="line big"><b>Tổng bill</b><b>{format(billTotal(b))}</b></div><p>{b.note&&'Ghi chú: '+b.note}</p>{actor===state.leaderId?<div className="actions"><button className="soft" onClick={()=>startEdit(b)}>Sửa bill</button><button className="danger" onClick={()=>{if(window.confirm('Xóa bill này?'))notify(()=>{setState(s=>deleteBill(s,actor,b.id));setActive(null);});}}>Xóa bill</button></div>:<p className="hint">🔒 Chỉ trưởng nhóm được sửa hoặc xóa bill đã lưu.</p>}</div>)}</>}
+ {active&&state.bills.filter(b=>b.id===active).map(b=><div className="panel" key={b.id}><h2>Chi tiết {b.store} · {b.date}</h2>{b.items.map((i,ix)=><div className="line" key={ix}><span>{i.name} · {i.quantity} món</span><b>{format(i.quantity*i.unitPrice)}</b></div>)}<div className="line big"><b>Tổng bill</b><b>{format(billTotal(b))}</b></div><p>{b.note&&'Ghi chú: '+b.note}</p>{actor===state.leaderId?<div className="actions"><button className="soft" onClick={()=>startEdit(b)}>Sửa bill</button><button className="danger" onClick={()=>{if(window.confirm('Xóa bill này?'))notify(()=>{setState(deleteBill(state,actor,b.id));setActive(null);});}}>Xóa bill</button></div>:<p className="hint">🔒 Chỉ trưởng nhóm được sửa hoặc xóa bill đã lưu.</p>}</div>)}</>}
  {page==='new'&&<section className="editor"><div className="panel"><p className="hint">Người mua đã ứng tiền: <b>{editing?state.bills.find(b=>b.id===editing)?.creatorId:actor}</b>. Tích người chia bên dưới, có thể không chọn người mua.</p><div className="grid2"><label>Cửa hàng<input value={shop} onChange={e=>setShop(e.target.value)}/></label><label>Ngày mua<input type="date" value={date} onChange={e=>setDate(e.target.value)}/></label></div>
  <label>Nhập tự do, mỗi dòng một khoản<textarea rows={7} value={raw} onChange={e=>setRaw(e.target.value)} placeholder={'60k chả\n35k trứng\nBánh cuốn + mì tôm 100k a Hội'}/></label><p className="hint">Đọc cả số tiền trước/sau món. Từ khó hiểu sẽ được giữ nguyên cho bạn sửa trước khi lưu.</p>
  <label>Ghi chú hóa đơn<textarea rows={2} value={note} onChange={e=>setNote(e.target.value)} placeholder="VD: Mua hộ Bình"/></label>
