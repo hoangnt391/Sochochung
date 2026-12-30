@@ -3,18 +3,18 @@
     "name": "Sổ Chợ Chung",
     "slug": "sochochung",
     "scheme": "sochochung",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "android": {
-      "package": "vn.sochochung.preview",
+      "package": "vn.sochochung.app",
       "versionCode": 1,
       "permissions": [
         "READ_MEDIA_IMAGES"
       ]
     },
     "ios": {
-      "bundleIdentifier": "vn.sochochung.preview"
+      "bundleIdentifier": "vn.sochochung.app"
     },
     "plugins": [
       [
@@ -31,7 +31,8 @@
       ]
     ],
     "extra": {
-      "previewOnly": true
+      "requiresBackend": true,
+      "previewOnly": false
     }
   }
 }
