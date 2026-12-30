@@ -1,96 +1,259 @@
 'use client';
-import { useAuthIdentity } from './components/AuthGate';
-import { useEffect, useMemo, useState } from 'react';
-import { parseQuickEntry, billTotal, type Bill } from '../../../packages/core/src/index';
-import { createPayment, decidePayment, deleteBill, demoLedger, fromQuickText, insertBill, ledgerBalance, replaceBill, debtSuggestions, totalExpenses, type GroupLedger } from '../../../packages/core/src/store';
-type Page='home'|'bills'|'new'|'debt'|'group'|'profile';
-const format=(n:number)=>Math.round(n).toLocaleString('vi-VN')+'đ';
+import {useCallback,useEffect,useMemo,useState,type ChangeEvent} from 'react';
+import {authClient} from '../lib/supabase';
+import {useAuthIdentity} from './components/AuthGate';
+import {parseQuickEntry} from '../../../packages/core/src/index';
+import {
+ myProfile,saveProfile,findContact,listFriendRequests,listFriends,requestFriend,respondFriend,
+ listGroups,createGroup,listMembers,inviteFriend,listGroupInvites,respondGroupInvite,
+ listBills,quickItems,saveCloudBill,deleteCloudBill,closeMonth,
+ listBalances,transfersOf,listPayments,reportPayment,decideCloudPayment,
+ uploadBankQr,getBankQr,uploadReceipt,getReceiptUrl,
+ type Profile,type Member,type Group,type FriendRequest,type GroupInvite,type CloudBill,type CloudPayment,type Balance
+} from '../../../packages/core/src/cloud';
+
+type Tab='home'|'bills'|'new'|'debt'|'friends'|'profile';
+const format=(n:number)=>Number(n).toLocaleString('vi-VN')+'đ';
 const today=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');};
-const storagePrefix='sochochung.web.demo.v3';
+const initialRaw='60k chả\n35k trứng\n5k hành hoa';
+const tabs:[Tab,string][]=[['home','⌂ Trang chủ'],['bills','▤ Hóa đơn'],['new','＋ Thêm bill'],['debt','⇄ Công nợ'],['friends','♧ Bạn bè & Nhóm'],['profile','⚙ Cá nhân']];
 export default function Home(){
- const {userId,email,configured,logout,openLogin}=useAuthIdentity();
- const storage=storagePrefix+'.'+userId;
- const [state,setState]=useState<GroupLedger>(demoLedger());
- const [ready,setReady]=useState(false);
- const [actor,setActor]=useState('An');
- const [page,setPage]=useState<Page>('home');
- const [filter,setFilter]=useState<'day'|'month'|'all'>('all');
- const [raw,setRaw]=useState('60k trả\n35k trứng\n5k hành hoa\n10k mắm tôm\n15k đậu\n20k tương ớt');
- const [note,setNote]=useState('');
- const [shop,setShop]=useState('Chợ dân sinh');
+ const {userId,email,logout}=useAuthIdentity();
+ const client=authClient!;
+ const [tab,setTab]=useState<Tab>('home');
+ const [groups,setGroups]=useState<Group[]>([]);
+ const [groupId,setGroupId]=useState('');
+ const [members,setMembers]=useState<Member[]>([]);
+ const [bills,setBills]=useState<CloudBill[]>([]);
+ const [balances,setBalances]=useState<Balance[]>([]);
+ const [payments,setPayments]=useState<CloudPayment[]>([]);
+ const [friends,setFriends]=useState<Member[]>([]);
+ const [friendRequests,setFriendRequests]=useState<FriendRequest[]>([]);
+ const [groupInvites,setGroupInvites]=useState<GroupInvite[]>([]);
+ const [profile,setProfile]=useState<Profile|null>(null);
+ const [newGroup,setNewGroup]=useState('');
+ const [search,setSearch]=useState('');
+ const [found,setFound]=useState<{id:string;display_name:string}[]>([]);
+ const [selectedBill,setSelectedBill]=useState<string|null>(null);
+ const [editId,setEditId]=useState<string|null>(null);
+ const [shop,setShop]=useState('');
  const [date,setDate]=useState(today());
- const [people,setPeople]=useState<string[]>([]);
- const [active,setActive]=useState<string|null>(null);
- const [editing,setEditing]=useState<string|null>(null);
- const [qr,setQr]=useState<Record<string,string>>({});
- const [payValue,setPayValue]=useState('');
- const [mode,setMode]=useState<'bank'|'cash'>('bank');
- const [received,setReceived]=useState<Record<string,string>>({});
- const [friend,setFriend]=useState('');
+ const [raw,setRaw]=useState(initialRaw);
+ const [note,setNote]=useState('');
+ const [shareWith,setShareWith]=useState<string[]>([]);
+ const [receipt,setReceipt]=useState<File|null>(null);
+ const [filter,setFilter]=useState<'all'|'day'|'month'>('all');
+ const [payTo,setPayTo]=useState('');
+ const [payMoney,setPayMoney]=useState('');
+ const [paymentMode,setPaymentMode]=useState<'bank'|'cash'>('bank');
+ const [confirmation,setConfirmation]=useState<Record<string,string>>({});
+ const [bankQr,setBankQr]=useState<{url:string;bankName:string;holderName:string}|null>(null);
+ const [qrFile,setQrFile]=useState<File|null>(null);
+ const [bankName,setBankName]=useState('');
+ const [bankHolder,setBankHolder]=useState('');
+ const [name,setName]=useState('');
+ const [discoverable,setDiscoverable]=useState(false);
+ const [loading,setLoading]=useState(false);
+ const [busy,setBusy]=useState(false);
  const [message,setMessage]=useState('');
- useEffect(()=>{try{const saved=window.localStorage.getItem(storage);if(saved){const data=JSON.parse(saved);if(data.ledger?.members?.length&&Array.isArray(data.ledger.bills)&&Array.isArray(data.ledger.payments)){setState(data.ledger);}if(data.qr)setQr(data.qr);if(data.actor)setActor(data.actor);}}catch{}finally{setReady(true);}},[]);
- useEffect(()=>{if(ready){try{window.localStorage.setItem(storage,JSON.stringify({ledger:state,qr,actor}));}catch{setMessage('Bộ nhớ trình duyệt đã đầy; hãy giảm ảnh QR hoặc xuất dữ liệu.');}}},[ready,state,qr,actor]);
- const amount=useMemo(()=>parseQuickEntry(raw),[raw]);
- const sum=amount.reduce((s,x)=>s+(x.amount??0),0);
- const valid=amount.length>0&&amount.every(x=>x.amount!==null&&x.amount>0&&x.name.trim().length>0);
- const balance=useMemo(()=>ledgerBalance(state),[state]);
- const transfers=useMemo(()=>debtSuggestions(state),[state]);
- const chosen=transfers.find(t=>t.from===actor);
- const pending=state.payments.filter(p=>p.status==='pending');
- const payerBill=state.bills.filter(b=>b.creatorId===actor).reduce((s,b)=>s+billTotal(b),0);
- function notify(fn:()=>void){try{setMessage('');fn();}catch(e){setMessage(e instanceof Error?e.message:'Không thực hiện được');}}
- function changePage(p:Page){setPage(p);setMessage('');}
- function resetForm(){setEditing(null);setRaw('');setShop('Chợ dân sinh');setNote('');setDate(today());setPeople([]);changePage('new');}
- function startEdit(b:Bill){
-  if(actor!==state.leaderId){setMessage('Chỉ trưởng nhóm được sửa bill.');return;}
-  setEditing(b.id);setRaw(b.items.map(i=>i.name+' '+i.unitPrice+'đ').join('\n'));setShop(b.store||'Chợ dân sinh');setNote(b.note||'');setDate(b.date);setPeople(b.participants);changePage('new');
- }
- function saveBill(){
-  notify(()=>{
-   if(!valid)throw Error('Kiểm tra các dòng tên món và giá tiền.');
-   const previous=state.bills.find(b=>b.id===editing);
-   const bill:Bill={...fromQuickText(raw,previous?.creatorId??actor,people,date,editing??'bill-'+crypto.randomUUID()),store:shop,note};
-   setState(editing?replaceBill(state,actor,bill):insertBill(state,actor,bill));
-   setActive(bill.id);setEditing(null);setPage('bills');
-  });
- }
- function pay(){
-  if(!chosen)return;notify(()=>{
-   const money=payValue.trim()?Number(payValue.replace(/[.,\s]/g,'')):chosen.amount;
-   setState(createPayment(state,actor,{id:'pay-'+crypto.randomUUID(),recipientId:chosen.to,amount:money,method:mode,createdAt:new Date().toISOString()}));
-   setPayValue('');setMessage('Đã báo trả tiền. Bên nhận phải xác nhận trước khi trừ công nợ.');
-  });
- }
- function verify(id:string,amount:number){notify(()=>{setState(decidePayment(state,actor,id,amount,new Date().toISOString()));setMessage('Đã ghi nhận xác thực của bên nhận.');});}
- function onQr(file?:File){if(!file)return;if(!file.type.startsWith('image/')){setMessage('Vui lòng chọn tệp ảnh.');return;}if(file.size>350_000){setMessage('Chọn ảnh QR nhỏ hơn 350 KB để thử trên trình duyệt.');return;}const reader=new FileReader();reader.onload=()=>setQr(q=>({...q,[actor]:String(reader.result)}));reader.readAsDataURL(file);}
- const lines=state.bills.filter(b=>filter==='all'||filter==='day'&&b.date===today()||filter==='month'&&b.date.slice(0,7)===today().slice(0,7));
- const titles:Record<Page,string>={home:'Trang chủ',bills:'Danh sách bill',new:editing?'Sửa bill':'Thêm bill mới',debt:'Công nợ',group:'Bạn bè & Nhóm',profile:'Trang cá nhân'};
- const menu:[Page,string][]=[['home','⌂ Trang chủ'],['bills','▤ Đi chợ'],['new','＋ Thêm bill'],['debt','⇄ Công nợ'],['group','♧ Nhóm'],['profile','⚙ Cá nhân']];
- return <main data-ready={ready?'true':'false'} className="shell"><aside className="sidebar">
-  <div className="logo">🛒 <span>Sổ Chợ Chung</span></div><div className="sideline">Bản thử nghiệm · Web</div>
-  <nav aria-label="Điều hướng">{menu.map(([key,label])=><button key={key} className={'navItem '+(page===key?'active':'')} onClick={()=>key==='new'?resetForm():changePage(key)}>{label}</button>)}</nav>
-  <div className="sidefoot">Nhóm: <b>{state.name}</b><div>Đang xem: <b>{actor}</b></div></div>
- </aside><div className="workspace"><header className="topbar"><div><div className="breadcrumbs">Sổ Chợ Chung / {titles[page]}</div><h1>{titles[page]}</h1></div><div className="actions" style={{margin:0}}>{!configured&&<button className="soft" onClick={openLogin}>Đăng ký / Đăng nhập</button>}<button className="round" onClick={()=>changePage('profile')} aria-label="Mở trang cá nhân">{actor.slice(0,1)}</button></div></header>
- <div className="content">{message&&<div role="alert" className="alert">{message} <button onClick={()=>setMessage('')} aria-label="Đóng thông báo">×</button></div>}
- {page==='home'&&<><section className="hero"><div>Tổng chi nhóm · Tất cả thời gian</div><strong>{format(totalExpenses(state))}</strong><div className="heroGrid"><div>Đã mua bởi bạn <b>{format(payerBill)}</b></div><div>Số dư công nợ <b>{balance[actor]>=0?'+':'−'}{format(Math.abs(balance[actor]))}</b></div></div></section>
- <div className="actions"><button className="primary" onClick={resetForm}>＋ Thêm bill</button><button className="soft" onClick={()=>changePage('debt')}>Xem công nợ</button></div><h2>Bill gần đây</h2>
- {state.bills.slice().reverse().slice(0,6).map(b=><button key={b.id} className="billcard" onClick={()=>{setActive(b.id);setPage('bills');}}><span><b>{b.store||'Đi chợ'}</b><small>{b.date} · {b.creatorId} mua · {b.items.length} món</small></span><strong>{format(billTotal(b))}</strong></button>)}
- <p className="hint">BẢN DEMO: bill và công nợ đang lưu trong trình duyệt hiện tại, không đồng bộ với App hoặc máy khác cho đến khi kết nối Supabase.</p></>}
- {page==='bills'&&<><div className="toolbar"><div className="chips">{(['day','month','all'] as const).map((v,i)=><button key={v} className={'chip '+(filter===v?'selected':'')} onClick={()=>setFilter(v)}>{['Hôm nay','Tháng này','Tất cả'][i]}</button>)}</div><button className="primary" onClick={resetForm}>＋ Thêm bill</button></div>
- <div className="stat"><span>Tổng theo bộ lọc</span><strong>{format(lines.reduce((s,b)=>s+billTotal(b),0))}</strong><span>{lines.length} bill</span></div>
- <div className="tablewrap"><table><thead><tr><th>Ngày</th><th>Cửa hàng / Người mua</th><th>Người chia</th><th>Ghi chú</th><th className="right">Tổng tiền</th></tr></thead><tbody>{lines.slice().reverse().map(b=><tr key={b.id} className="clickrow" onClick={()=>setActive(active===b.id?null:b.id)}><td>{b.date}</td><td><b>{b.store||'Đi chợ'}</b><small>{b.creatorId}</small></td><td>{b.participants.join(', ')}</td><td>{b.note||'—'}</td><td className="right"><b>{format(billTotal(b))}</b></td></tr>)}</tbody></table></div>
- {active&&state.bills.filter(b=>b.id===active).map(b=><div className="panel" key={b.id}><h2>Chi tiết {b.store} · {b.date}</h2>{b.items.map((i,ix)=><div className="line" key={ix}><span>{i.name} · {i.quantity} món</span><b>{format(i.quantity*i.unitPrice)}</b></div>)}<div className="line big"><b>Tổng bill</b><b>{format(billTotal(b))}</b></div><p>{b.note&&'Ghi chú: '+b.note}</p>{actor===state.leaderId?<div className="actions"><button className="soft" onClick={()=>startEdit(b)}>Sửa bill</button><button className="danger" onClick={()=>{if(window.confirm('Xóa bill này?'))notify(()=>{setState(deleteBill(state,actor,b.id));setActive(null);});}}>Xóa bill</button></div>:<p className="hint">🔒 Chỉ trưởng nhóm được sửa hoặc xóa bill đã lưu.</p>}</div>)}</>}
- {page==='new'&&<section className="editor"><div className="panel"><p className="hint">Người mua đã ứng tiền: <b>{editing?state.bills.find(b=>b.id===editing)?.creatorId:actor}</b>. Tích người chia bên dưới, có thể không chọn người mua.</p><div className="grid2"><label>Cửa hàng<input value={shop} onChange={e=>setShop(e.target.value)}/></label><label>Ngày mua<input type="date" value={date} onChange={e=>setDate(e.target.value)}/></label></div>
- <label>Nhập tự do, mỗi dòng một khoản<textarea rows={7} value={raw} onChange={e=>setRaw(e.target.value)} placeholder={'60k chả\n35k trứng\nBánh cuốn + mì tôm 100k a Hội'}/></label><p className="hint">Đọc cả số tiền trước/sau món. Từ khó hiểu sẽ được giữ nguyên cho bạn sửa trước khi lưu.</p>
- <label>Ghi chú hóa đơn<textarea rows={2} value={note} onChange={e=>setNote(e.target.value)} placeholder="VD: Mua hộ Bình"/></label>
- <h2>Tích người phải chịu tiền</h2><div className="checkboxes">{state.members.map(m=><label key={m}><input type="checkbox" checked={people.includes(m)} onChange={e=>setPeople(p=>e.target.checked?[...p,m]:p.filter(x=>x!==m))}/>{m}{m===(editing?state.bills.find(b=>b.id===editing)?.creatorId:actor)?' (người mua)':''}</label>)}</div></div>
- <div className="panel"><h2>Hóa đơn tự nhận diện</h2><div className="tablewrap"><table><thead><tr><th>Tên hàng</th><th className="right">Thành tiền</th></tr></thead><tbody>{amount.map((x,i)=><tr key={i}><td>{x.name||'Thiếu tên'}{x.note&&<small>Ghi chú: {x.note}</small>}</td><td className="right">{x.amount===null?'Chưa đọc giá':format(x.amount)}</td></tr>)}</tbody></table></div><div className="line big"><b>Tổng bill</b><b>{format(sum)}</b></div><p className="hint">Chia cho {people.length} người · {people.length?format(Math.round(sum/people.length)):'Chưa chọn'}/người (phần lẻ được phân bổ tự động).</p><button className="primary full" onClick={saveBill} disabled={!valid||!people.length}>{editing?'Lưu chỉnh sửa':'Lưu bill mới'}</button></div></section>}
- {page==='debt'&&<><section className="hero"><div>Công nợ của {actor} · Cộng dồn qua các tháng</div><strong>{balance[actor]>=0?'+':'−'}{format(Math.abs(balance[actor]))}</strong><div>{balance[actor]>0?'Được nhận lại':balance[actor]<0?'Cần trả thêm':'Đã hết công nợ'}</div></section>
- <div className="splitCols"><section><h2>Số dư thành viên</h2><div className="panel">{state.members.map(p=><div key={p} className="line"><span>{p}</span><b className={balance[p]>=0?'positive':'negative'}>{balance[p]>=0?'+':'−'}{format(Math.abs(balance[p]))}</b></div>)}</div><h2>Đề xuất chuyển tiền</h2>{transfers.map((t,i)=><div className="billcard" key={i}><span>{t.from} chuyển cho {t.to}</span><b>{format(t.amount)}</b></div>)}</section>
- <section><h2>Báo đã thanh toán</h2><div className="panel">{chosen?<><div className="line"><span>Người nhận</span><b>{chosen.to}</b></div><div className="line"><span>Phải trả tối đa</span><b>{format(chosen.amount)}</b></div><div className="chips"><button className={'chip '+(mode==='bank'?'selected':'')} onClick={()=>setMode('bank')}>Chuyển khoản</button><button className={'chip '+(mode==='cash'?'selected':'')} onClick={()=>setMode('cash')}>Tiền mặt</button></div>{mode==='bank'&&(qr[chosen.to]?<img className="qr" src={qr[chosen.to]} alt={'Mã QR nhận tiền của '+chosen.to}/>:<p className="hint">Người nhận chưa tải mã QR ngân hàng.</p>)}<label>Số tiền thanh toán<input inputMode="numeric" value={payValue} onChange={e=>setPayValue(e.target.value)} placeholder={String(chosen.amount)}/></label><button className="primary full" onClick={pay}>Tôi đã trả · Chờ xác nhận</button></>:<p className="hint">Tài khoản này không còn khoản cần thanh toán.</p>}</div>
- <h2>Xác nhận tiền đã nhận</h2>{pending.filter(p=>p.recipientId===actor).map(p=><div className="panel" key={p.id}><div className="line"><span>{p.payerId} báo đã trả</span><b>{format(p.amount)}</b></div><label>Số tiền thực nhận<input type="number" min="0" max={p.amount} value={received[p.id]??p.amount} onChange={e=>setReceived(s=>({...s,[p.id]:e.target.value}))}/></label><div className="actions"><button className="primary" onClick={()=>verify(p.id,Number(received[p.id]??p.amount))}>Xác nhận</button><button className="danger" onClick={()=>verify(p.id,0)}>Chưa nhận</button></div></div>)}{pending.filter(p=>p.payerId===actor).map(p=><p key={p.id} className="hint">⏳ Đã báo trả {format(p.amount)} cho {p.recipientId}, chờ bên nhận xác nhận.</p>)}</section></div>
- <h2>Lịch sử giao dịch</h2><div className="tablewrap"><table><thead><tr><th>Người trả</th><th>Người nhận</th><th>Hình thức</th><th>Trạng thái</th><th className="right">Đã xác nhận</th></tr></thead><tbody>{state.payments.map(p=><tr key={p.id}><td>{p.payerId}</td><td>{p.recipientId}</td><td>{p.method==='bank'?'Chuyển khoản':'Tiền mặt'}</td><td>{p.status==='pending'?'Chờ xác nhận':p.status==='confirmed'?'Đã nhận':'Từ chối'}</td><td className="right">{format(p.confirmedAmount)}</td></tr>)}</tbody></table></div></>}
- {page==='group'&&<><div className="panel"><h2>🏡 {state.name}</h2><p>Trưởng nhóm: <b>{state.leaderId}</b></p><div className="members">{state.members.map(p=><span className="member" key={p}>{p}{p===state.leaderId?' · Trưởng nhóm':''}</span>)}</div></div><h2>Tìm và kết bạn</h2><div className="panel"><label>Gmail hoặc số điện thoại<input type="search" value={friend} onChange={e=>setFriend(e.target.value)} placeholder="Tài khoản đã xác minh"/></label><p className="hint">Chỉ tìm tài khoản đã xác minh và cho phép tìm kiếm. Bản demo chưa có kết bạn và mời nhóm trực tuyến.</p><button className="soft" onClick={()=>setMessage('Cần kết nối hệ thống tài khoản Supabase để gửi lời mời thật.')}>Tìm người dùng</button></div><p className="hint">Thành viên được thêm bill; chỉ trưởng nhóm được sửa/xóa. Quyền xác thực nhận tiền thuộc chính người nhận.</p></>}
- {page==='profile'&&<><div className="panel"><h2>Trạng thái tài khoản</h2>{configured?<><p>Đang đăng nhập: <b>{email||userId}</b></p><button className="danger" onClick={()=>void logout().catch(()=>setMessage('Không thể đăng xuất. Kiểm tra kết nối rồi thử lại.'))}>Đăng xuất</button></>:<><p className="hint">Chế độ demo: chưa cấu hình Supabase nên đăng ký và đăng nhập thật chưa hoạt động.</p><button className="soft" onClick={openLogin}>Xem giao diện đăng ký / đăng nhập</button></>}<p className="hint">Bill và công nợ phía dưới vẫn là dữ liệu demo lưu trong trình duyệt, KHÔNG phải sổ nhóm trực tuyến. Không dùng dữ liệu tài chính thật.</p></div><div className="panel"><h2>Hồ sơ kiểm thử</h2><p>Đang xem tài khoản demo: <b>{actor}</b></p><div className="chips">{state.members.map(m=><button key={m} className={'chip '+(actor===m?'selected':'')} onClick={()=>{setActor(m);setPeople([]);}}>{m}</button>)}</div><p className="hint">Không phải đăng nhập thật; đổi người dùng để thử công nợ và xác thực.</p></div><div className="panel"><h2>QR ngân hàng nhận tiền</h2>{qr[actor]&&<img className="qr" src={qr[actor]} alt="Mã QR ngân hàng đã tải lên"/>}<label>Chọn ảnh QR (dưới 350 KB)<input type="file" accept="image/*" onChange={e=>onQr(e.target.files?.[0])}/></label></div><button className="danger" onClick={()=>{if(window.confirm('Xóa dữ liệu demo của trình duyệt này?')){setState(demoLedger());setQr({});}}}>Khôi phục dữ liệu demo</button></>}
- </div><nav className="bottom" aria-label="Điều hướng điện thoại">{menu.slice(0,5).map(([key,label])=><button key={key} className={page===key?'selected':''} onClick={()=>key==='new'?resetForm():changePage(key)}>{label}</button>)}</nav></div></main>;
+ const [issue,setIssue]=useState(false);
+ const active=groups.find(g=>g.id===groupId);
+ const isOwner=active?.owner_id===userId;
+ const memberName=(id:string)=>members.find(m=>m.user_id===id)?.name||friends.find(m=>m.user_id===id)?.name||id.slice(0,8);
+ const parsed=useMemo(()=>parseQuickEntry(raw),[raw]);
+ const parsedTotal=parsed.reduce((n,x)=>n+(x.amount??0),0);
+ const visibleBills=bills.filter(b=>filter==='all'||filter==='day'&&b.purchased_at===today()||filter==='month'&&b.purchased_at.slice(0,7)===today().slice(0,7));
+ const balancesMap=new Map(balances.map(x=>[x.user_id,Number(x.balance_vnd)]));
+ const suggested=transfersOf(balances);
+ const due=suggested.filter(x=>x.from===userId);
+ const openPayment=due.find(x=>x.to===payTo)||due[0];
+ const hasGroup=Boolean(groupId);
+ const messageBox=(text:string,error=false)=>{setMessage(text);setIssue(error);};
+ const run=async(task:()=>Promise<void>,success?:string)=>{
+  if(busy)return;
+  setBusy(true);messageBox('');
+  try{await task();if(success)messageBox(success);}
+  catch(e){messageBox(e instanceof Error?e.message:'Không thực hiện được, vui lòng thử lại.',true);}
+  finally{setBusy(false);}
+ };
+ const refreshPeople=useCallback(async()=>{
+  const [g,f,r,inv]=await Promise.all([listGroups(client),listFriends(client,userId),listFriendRequests(client),listGroupInvites(client,userId)]);
+  setGroups(g);setFriends(f);setFriendRequests(r);setGroupInvites(inv);
+  setGroupId(previous=>g.some(x=>x.id===previous)?previous:(g[0]?.id||''));
+ },[client,userId]);
+ const refreshLedger=useCallback(async(id:string)=>{
+  if(!id)return;
+  const [m,b,bal,p]=await Promise.all([listMembers(client,id),listBills(client,id),listBalances(client,id),listPayments(client,id)]);
+  setMembers(m);setBills(b);setBalances(bal);setPayments(p);
+ },[client]);
+ useEffect(()=>{let active=true;(async()=>{
+  try{
+   const [p,g,f,r,inv]=await Promise.all([myProfile(client,userId),listGroups(client),listFriends(client,userId),listFriendRequests(client),listGroupInvites(client,userId)]);
+   if(!active)return;setProfile(p);setName(p.display_name);setDiscoverable(p.discoverable);
+   setGroups(g);setFriends(f);setFriendRequests(r);setGroupInvites(inv);setGroupId(g[0]?.id||'');
+  }catch(e){if(active)messageBox(e instanceof Error?e.message:'Không tải được tài khoản',true);}
+  finally{if(active)setLoading(false);}
+ })();return()=>{active=false;};},[client,userId]);
+ useEffect(()=>{
+  if(!groupId){setBills([]);setBalances([]);setPayments([]);setMembers([]);return;}
+  let mounted=true;
+  refreshLedger(groupId).catch(e=>{if(mounted)messageBox(e instanceof Error?e.message:'Không tải được nhóm',true);});
+  // Realtime, with a fallback refresh on reconnect in case a device missed events.
+  const ch=client.channel('group-'+groupId)
+   .on('postgres_changes',{event:'*',schema:'public',table:'bills',filter:'group_id=eq.'+groupId},()=>void refreshLedger(groupId))
+   .on('postgres_changes',{event:'*',schema:'public',table:'payments',filter:'group_id=eq.'+groupId},()=>void refreshLedger(groupId))
+   .on('postgres_changes',{event:'*',schema:'public',table:'group_members',filter:'group_id=eq.'+groupId},()=>void refreshLedger(groupId))
+   .subscribe();
+  const onOnline=()=>void refreshLedger(groupId);
+  window.addEventListener('online',onOnline);
+  const ticker=window.setInterval(()=>{if(!document.hidden)void refreshLedger(groupId);},30000);
+  return()=>{mounted=false;window.removeEventListener('online',onOnline);window.clearInterval(ticker);void client.removeChannel(ch);};
+ },[client,groupId,refreshLedger]);
+ useEffect(()=>{if(!payTo){setBankQr(null);return;}let mounted=true;
+  getBankQr(client,payTo).then(x=>{if(mounted)setBankQr(x);}).catch(()=>{if(mounted)setBankQr(null);});
+  return()=>{mounted=false;};
+ },[client,payTo]);
+ const changeTab=(next:Tab)=>{setTab(next);messageBox('');};
+ const clearBill=()=>{setEditId(null);setShop('');setDate(today());setNote('');setRaw('');setShareWith([]);setReceipt(null);changeTab('new');};
+ const editBill=(b:CloudBill)=>{
+  if(!isOwner){messageBox('Chỉ trưởng nhóm được sửa bill.',true);return;}
+  setEditId(b.id);setShop(b.shop);setDate(b.purchased_at);setNote(b.note);
+  setRaw(b.bill_items.map(x=>x.name+' '+x.unit_price_vnd+'đ').join('\n'));
+  setShareWith(b.bill_shares.map(x=>x.user_id));setReceipt(null);changeTab('new');
+ };
+ const saveBill=()=>void run(async()=>{
+  if(!active)throw Error('Hãy tạo/chọn một nhóm.');
+  quickItems(raw);
+  let receiptPath:string|undefined;
+  if(receipt)receiptPath=await uploadReceipt(client,groupId,userId,await receipt.arrayBuffer(),receipt.name.split('.').pop());
+  await saveCloudBill(client,{groupId,raw,participants:shareWith,shop,note,date,id:editId||undefined,receiptPath});
+  await refreshLedger(groupId);setEditId(null);setTab('bills');setReceipt(null);
+ },editId?'Đã cập nhật bill và tính lại công nợ.':'Đã lưu bill lên máy chủ.');
+ const confirmPayment=(id:string,amount:number)=>void run(async()=>{
+  await decideCloudPayment(client,id,amount);await refreshLedger(groupId);
+ },'Đã xác nhận. Công nợ cập nhật trên mọi thiết bị.');
+ const doFind=()=>void run(async()=>{setFound(await findContact(client,search));});
+ const doCreateGroup=()=>void run(async()=>{
+  const id=await createGroup(client,newGroup);setNewGroup('');await refreshPeople();setGroupId(id);
+ },'Đã tạo nhóm thành công.');
+ const uploadQr=()=>void run(async()=>{
+  if(!qrFile)throw Error('Hãy chọn ảnh QR ngân hàng.');
+  await uploadBankQr(client,userId,await qrFile.arrayBuffer(),qrFile.name.split('.').pop(),bankName,bankHolder);
+  setQrFile(null);
+ },'Mã QR ngân hàng đã được lưu lên bộ nhớ riêng tư.');
+ const selectedGroupName=active?.name||'Chưa có nhóm';
+ const totalPaid=bills.reduce((sum,b)=>sum+Number(b.total_vnd),0);
+ const rows=(left:string,right:string,highlight=false)=><div className="line"><span>{left}</span><b className={highlight?'positive':''}>{right}</b></div>;
+ return <main className="shell">
+  <aside className="sidebar"><div className="logo">🛒 Sổ Chợ Chung</div><p className="sideline">Tài khoản trực tuyến</p>
+   <nav aria-label="Điều hướng">{tabs.map(([key,label])=><button className={'navItem '+(tab===key?'active':'')} key={key} onClick={()=>key==='new'?clearBill():changeTab(key)}>{label}</button>)}</nav>
+   <div className="sidefoot">{email}<div>Nhóm: <b>{selectedGroupName}</b></div></div>
+  </aside>
+  <div className="workspace">
+  <header className="topbar"><div><div className="breadcrumbs">Sổ Chợ Chung / {selectedGroupName}</div><h1>{tabs.find(x=>x[0]===tab)?.[1]}</h1></div>
+   <button className="round" onClick={()=>changeTab('profile')} aria-label="Trang cá nhân">{(profile?.display_name||'T').slice(0,1)}</button></header>
+  <div className="content">
+   {message&&<div role={issue?'alert':'status'} className={'alert '+(issue?'authError':'authSuccess')}>{message}<button onClick={()=>messageBox('')}>×</button></div>}
+   {loading&&<p>Đang tải dữ liệu từ máy chủ...</p>}
+   <div className="toolbar"><label className="smallLabel">Nhóm đang xem
+    <select className="groupSelect" value={groupId} onChange={e=>setGroupId(e.target.value)}>
+     <option value="">Chọn nhóm</option>{groups.map(g=><option key={g.id} value={g.id}>{g.name}</option>)}
+    </select></label>
+    <button className="soft" onClick={()=>void refreshLedger(groupId)}>↻ Cập nhật</button>
+   </div>
+   {!hasGroup&&tab!=='friends'&&tab!=='profile'&&<section className="panel">
+     <h2>Bắt đầu sử dụng</h2><p>Bạn chưa có nhóm. Hãy tạo nhóm hoặc chấp nhận lời mời để ghi hóa đơn thật.</p>
+     <button className="primary" onClick={()=>changeTab('friends')}>Tạo nhóm / xem lời mời</button></section>}
+   {tab==='home'&&hasGroup&&<>
+    <section className="hero"><div>Tổng chi nhóm · Tất cả thời gian</div><strong>{format(totalPaid)}</strong>
+      <div className="heroGrid"><div>Số hóa đơn<b>{bills.length}</b></div><div>Số dư của bạn<b>{format(Math.abs(balancesMap.get(userId)||0))} {(balancesMap.get(userId)||0)>=0?'được nhận':'cần trả'}</b></div></div>
+    </section><div className="actions"><button className="primary" onClick={clearBill}>＋ Thêm bill</button><button className="soft" onClick={()=>changeTab('debt')}>Xem công nợ</button></div>
+    <h2>Hóa đơn gần đây</h2>{bills.slice(0,5).map(b=><button className="billcard" key={b.id} onClick={()=>{setSelectedBill(b.id);changeTab('bills');}}><span><b>{b.shop||'Đi chợ'}</b><small>{b.purchased_at} · {memberName(b.payer_id)}</small></span><strong>{format(Number(b.total_vnd))}</strong></button>)}
+    {!bills.length&&<p className="hint">Chưa có hóa đơn. Nhập các khoản mua đầu tiên để bắt đầu cộng dồn công nợ.</p>}
+   </>}
+   {tab==='bills'&&hasGroup&&<>
+    <div className="toolbar"><div className="chips">{(['all','day','month'] as const).map((value,i)=><button key={value} className={'chip '+(filter===value?'selected':'')} onClick={()=>setFilter(value)}>{['Tất cả','Hôm nay','Tháng này'][i]}</button>)}</div><button className="primary" onClick={clearBill}>＋ Thêm bill</button></div>
+    <div className="stat">Tổng bill theo bộ lọc <strong>{format(visibleBills.reduce((s,b)=>s+Number(b.total_vnd),0))}</strong> · {visibleBills.length} bill</div>
+    <div className="tablewrap"><table><thead><tr><th>Ngày mua</th><th>Cửa hàng</th><th>Người ứng</th><th>Người chia</th><th className="right">Tổng tiền</th></tr></thead><tbody>
+    {visibleBills.map(b=><tr key={b.id} className="clickrow" onClick={()=>setSelectedBill(selectedBill===b.id?null:b.id)}><td>{b.purchased_at}</td><td>{b.shop||'Đi chợ'}</td><td>{memberName(b.payer_id)}</td><td>{b.bill_shares.map(x=>memberName(x.user_id)).join(', ')}</td><td className="right"><b>{format(Number(b.total_vnd))}</b></td></tr>)}
+    </tbody></table></div>
+    {visibleBills.filter(b=>b.id===selectedBill).map(b=><section key={b.id} className="panel"><h2>Chi tiết bill</h2>
+     {b.bill_items.map(i=><div key={i.id}>{rows(i.name+' × '+i.quantity,format(i.quantity*Number(i.unit_price_vnd)))}</div>)}
+     {rows('TỔNG',format(Number(b.total_vnd)),true)}
+     {b.bill_shares.map(x=><div key={x.user_id}>{rows('Chia cho '+memberName(x.user_id),format(Number(x.amount_vnd)))}</div>)}
+     {b.note&&<p>Ghi chú: {b.note}</p>}
+     {b.receipt_path&&<button className="soft" onClick={()=>void run(async()=>{window.open(await getReceiptUrl(client,b.receipt_path!), '_blank','noopener,noreferrer');})}>Xem ảnh hóa đơn</button>}
+     {isOwner&&<div className="actions"><button className="soft" onClick={()=>editBill(b)}>Sửa bill</button><button className="danger" onClick={()=>{if(window.confirm('Xóa bill này khỏi sổ công nợ?'))void run(async()=>{await deleteCloudBill(client,b.id);await refreshLedger(groupId);setSelectedBill(null);},'Đã xóa bill, giữ lịch sử kiểm toán.');}}>Xóa bill</button></div>}
+    </section>)}
+   </>}
+   {tab==='new'&&hasGroup&&<div className="editor">
+    <section className="panel"><h2>{editId?'Sửa bill (trưởng nhóm)':'Thêm hóa đơn mới'}</h2><p className="hint">Người thêm bill tự động là người ứng tiền. Không bắt buộc tích chính người mua vào danh sách chia.</p>
+     <div className="grid2"><label>Cửa hàng<input value={shop} onChange={e=>setShop(e.target.value)} placeholder="VD: Chợ sáng"/></label>
+      <label>Ngày mua<input type="date" value={date} onChange={e=>setDate(e.target.value)}/></label></div>
+     <label>Nhập nhanh nhiều dòng<textarea rows={8} value={raw} onChange={e=>setRaw(e.target.value)} placeholder={'60k chả\n35k trứng\nBánh cuốn + mì tôm 100k a Hội'}/></label>
+     <label>Ghi chú<textarea rows={3} value={note} onChange={e=>setNote(e.target.value)}/></label>
+     <label>Ảnh hóa đơn (không bắt buộc)<input type="file" accept="image/*" onChange={e=>setReceipt(e.target.files?.[0]||null)}/></label>
+     <h2>Những người chịu tiền</h2>
+     <div className="checkboxes">{members.map(m=><label key={m.user_id}><input type="checkbox" checked={shareWith.includes(m.user_id)} onChange={e=>setShareWith(prev=>e.target.checked?[...prev,m.user_id]:prev.filter(id=>id!==m.user_id))}/>{m.name}{m.user_id===userId?' (bạn)':''}</label>)}</div>
+    </section><section className="panel"><h2>Kiểm tra trước khi lưu</h2>
+      {parsed.map((x,i)=><div className="line" key={i}><span>{x.name||'Thiếu tên'}</span><strong>{x.amount===null?'Chưa nhận dạng':format(x.amount)}</strong></div>)}
+      {rows('Tổng bill',format(parsedTotal),true)}
+      <p className="hint">Số người được chọn: {shareWith.length}. Phần dư được chia chính xác đến 1đ.</p>
+      <button className="primary full" disabled={busy||!shareWith.length||!parsed.length||parsed.some(x=>x.amount===null)} onClick={saveBill}>{busy?'Đang lưu...':editId?'Lưu chỉnh sửa':'Lưu bill lên máy chủ'}</button>
+    </section></div>}
+   {tab==='debt'&&hasGroup&&<>
+    <section className="hero"><div>Số dư công nợ của bạn · Cộng dồn không giới hạn tháng</div>
+     <strong>{format(Math.abs(balancesMap.get(userId)||0))}</strong><div>{(balancesMap.get(userId)||0)<0?'Bạn cần thanh toán':(balancesMap.get(userId)||0)>0?'Bạn được nhận lại':'Đã hết nợ'}</div>
+    </section><div className="splitCols"><section><h2>Công nợ từng người</h2><div className="panel">{balances.map(b=><div key={b.user_id}>{rows(memberName(b.user_id),(Number(b.balance_vnd)>=0?'+':'−')+format(Math.abs(Number(b.balance_vnd))))}</div>)}</div>
+      <h2>Đề xuất bù trừ</h2>{suggested.map((x,i)=><div className="billcard" key={i}>{memberName(x.from)+' → '+memberName(x.to)}<b>{format(x.amount)}</b></div>)}</section>
+      <section><h2>Báo đã thanh toán</h2><div className="panel">{due.length?
+       <><label>Người nhận<select value={payTo||due[0].to} onChange={e=>{setPayTo(e.target.value);setBankQr(null);}}>{due.map(x=><option key={x.to} value={x.to}>{memberName(x.to)} · {format(x.amount)}</option>)}</select></label>
+        <div className="chips"><button className={'chip '+(paymentMode==='bank'?'selected':'')} onClick={()=>setPaymentMode('bank')}>Chuyển khoản</button><button className={'chip '+(paymentMode==='cash'?'selected':'')} onClick={()=>setPaymentMode('cash')}>Tiền mặt</button></div>
+        {paymentMode==='bank'&&(bankQr?<><img className="qr" src={bankQr.url} alt="Mã QR nhận chuyển khoản"/><p>{bankQr.bankName} · {bankQr.holderName}</p></>:<p className="hint">Người nhận chưa thiết lập QR ngân hàng, hoặc QR đang được tải. Không tự tạo mã QR.</p>)}
+        <label>Số tiền (đ, để trống = toàn bộ)<input inputMode="numeric" value={payMoney} onChange={e=>setPayMoney(e.target.value)} placeholder={String(openPayment?.amount||0)}/></label>
+        <button className="primary full" disabled={busy} onClick={()=>void run(async()=>{
+         if(!openPayment)throw Error('Không có khoản nợ.');
+         const money=payMoney.trim()?Number(payMoney.replace(/[.,\s]/g,'')):openPayment.amount;
+         await reportPayment(client,groupId,openPayment.to,money,paymentMode);
+         setPayMoney('');await refreshLedger(groupId);
+        },'Đã gửi thông báo. Chỉ khi bên nhận xác thực thì công nợ mới giảm.')}>Báo đã trả tiền</button></>:<p className="hint">Hiện bạn không còn khoản phải trả.</p>}</div>
+       <h2>Chờ bạn xác nhận tiền đã nhận</h2>
+       {payments.filter(p=>p.receiver_id===userId&&p.status==='pending').map(p=><div className="panel" key={p.id}>
+        {rows('Từ '+memberName(p.sender_id),format(Number(p.amount_vnd)))}
+        <label>Thực nhận (có thể trả một phần)<input type="number" min={0} max={Number(p.amount_vnd)} value={confirmation[p.id]??String(p.amount_vnd)} onChange={e=>setConfirmation(prev=>({...prev,[p.id]:e.target.value}))}/></label>
+        <div className="actions"><button className="primary" onClick={()=>confirmPayment(p.id,Number(confirmation[p.id]??p.amount_vnd))}>Đã nhận</button><button className="danger" onClick={()=>confirmPayment(p.id,0)}>Từ chối</button></div></div>)}
+       {payments.filter(p=>p.sender_id===userId&&p.status==='pending').map(p=><p className="hint" key={p.id}>⏳ Chờ {memberName(p.receiver_id)} xác nhận {format(Number(p.amount_vnd))}</p>)}</section></div>
+    <h2>Lịch sử thanh toán</h2><div className="tablewrap"><table><thead><tr><th>Người trả</th><th>Người nhận</th><th>Hình thức</th><th>Trạng thái</th><th className="right">Đã xác nhận</th></tr></thead><tbody>
+     {payments.map(p=><tr key={p.id}><td>{memberName(p.sender_id)}</td><td>{memberName(p.receiver_id)}</td><td>{p.method==='bank'?'Chuyển khoản':'Tiền mặt'}</td><td>{p.status==='pending'?'Chờ xác nhận':p.status==='confirmed'?'Đã nhận':'Từ chối'}</td><td className="right">{format(Number(p.confirmed_vnd))}</td></tr>)}</tbody></table></div>
+   </>}
+   {tab==='friends'&&<>
+    <h2>Tạo nhóm đi chợ</h2><div className="panel"><label>Tên nhóm<input value={newGroup} maxLength={100} onChange={e=>setNewGroup(e.target.value)} placeholder="Nhóm nhà chung"/></label>
+     <button className="primary" disabled={busy||!newGroup.trim()} onClick={doCreateGroup}>Tạo nhóm</button></div>
+    <h2>Nhóm của bạn</h2><div className="members">{groups.map(g=><button className={'chip '+(groupId===g.id?'selected':'')} key={g.id} onClick={()=>setGroupId(g.id)}>{g.name}{g.owner_id===userId?' · Trưởng nhóm':''}</button>)}</div>
+    <h2>Tìm bạn bằng Gmail / số điện thoại đã xác minh</h2><div className="panel"><label>Email hoặc số điện thoại<input value={search} onChange={e=>setSearch(e.target.value)} placeholder="example@gmail.com hoặc +849xxxxxxx"/></label>
+     <button className="primary" disabled={!search.trim()||busy} onClick={doFind}>Tìm tài khoản</button>
+     {found.map(f=><div key={f.id} className="line"><span>{f.display_name}</span><button className="soft" onClick={()=>void run(async()=>{await requestFriend(client,f.id);await refreshPeople();},'Đã gửi lời mời kết bạn.')}>Kết bạn</button></div>)}</div>
+    <h2>Lời mời kết bạn</h2>{friendRequests.filter(f=>f.status==='pending'&&f.receiver_id===userId).map(f=><div className="billcard" key={f.id}><span>Yêu cầu từ {f.sender_id.slice(0,8)}…</span><div className="actions"><button className="primary" onClick={()=>void run(async()=>{await respondFriend(client,f.id,true);await refreshPeople();},'Đã kết bạn.')}>Đồng ý</button><button className="danger" onClick={()=>void run(async()=>{await respondFriend(client,f.id,false);await refreshPeople();})}>Từ chối</button></div></div>)}
+    <h2>Bạn bè</h2>{friends.map(f=><div className="billcard" key={f.user_id}><span>{f.name}</span>{active&&isOwner&&!members.some(m=>m.user_id===f.user_id)&&<button className="soft" onClick={()=>void run(async()=>{await inviteFriend(client,groupId,f.user_id);},'Đã gửi lời mời vào nhóm.')}>Mời vào {active.name}</button>}</div>)}
+    <h2>Lời mời tham gia nhóm</h2>{groupInvites.map(inv=><div className="billcard" key={inv.id}><span>Nhóm {inv.group_id.slice(0,8)}…</span><div className="actions"><button className="primary" onClick={()=>void run(async()=>{await respondGroupInvite(client,inv.id,true);await refreshPeople();},'Đã tham gia nhóm.')}>Tham gia</button><button className="danger" onClick={()=>void run(async()=>{await respondGroupInvite(client,inv.id,false);await refreshPeople();})}>Từ chối</button></div></div>)}
+    {active&&<><h2>Thành viên nhóm {active.name}</h2><div className="panel">{members.map(m=><div key={m.user_id}>{rows(m.name,m.user_id===active.owner_id?'Trưởng nhóm':'Thành viên')}</div>)}</div>
+    {isOwner&&<div className="panel"><h2>Chốt sổ tháng</h2><p className="hint">Chỉ khóa bill kỳ đã chốt; công nợ chưa trả vẫn giữ nguyên.</p><button className="danger" onClick={()=>{const month=today().slice(0,7);if(window.confirm('Chốt kỳ '+month+'?'))void run(async()=>{await closeMonth(client,groupId,month);},'Đã chốt kỳ '+month);}}>Chốt tháng này</button></div>}</>}
+   </>}
+   {tab==='profile'&&<>
+    <section className="panel"><h2>Hồ sơ của bạn</h2><p>Email đăng nhập: <b>{email||'Số điện thoại'}</b></p>
+     <label>Tên hiển thị<input maxLength={80} value={name} onChange={e=>setName(e.target.value)}/></label>
+     <label className="checkboxLabel"><input type="checkbox" checked={discoverable} onChange={e=>setDiscoverable(e.target.checked)}/> Cho phép tìm và kết bạn qua email/số điện thoại đã xác minh</label>
+     <button className="primary" onClick={()=>void run(async()=>{await saveProfile(client,userId,name,discoverable);setProfile(await myProfile(client,userId));},'Đã cập nhật hồ sơ.')}>Lưu hồ sơ</button>
+    </section><section className="panel"><h2>QR ngân hàng nhận tiền</h2>
+     <p className="hint">Chỉ người cùng nhóm mới được xem mã QR đã tải, thông qua liên kết ảnh tạm thời.</p>
+     <label>Ngân hàng<input value={bankName} onChange={e=>setBankName(e.target.value)} placeholder="Tên ngân hàng"/></label>
+     <label>Tên chủ tài khoản<input value={bankHolder} onChange={e=>setBankHolder(e.target.value)} placeholder="Tên nhận tiền"/></label>
+     <label>Chọn ảnh QR<input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>setQrFile(e.target.files?.[0]||null)}/></label>
+     <button className="primary" disabled={busy||!qrFile} onClick={uploadQr}>Lưu QR ngân hàng</button>
+    </section><button className="danger" onClick={()=>void logout()}>Đăng xuất</button>
+   </>}
+  </div>
+  <nav className="bottom" aria-label="Điều hướng dưới">{tabs.slice(0,5).map(([key,label])=><button key={key} className={tab===key?'selected':''} onClick={()=>key==='new'?clearBill():changeTab(key)}>{label}</button>)}</nav>
+  </div>
+ </main>;
 }
