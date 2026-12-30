@@ -38,6 +38,9 @@ jobs:
       - name: Bootstrap mock Supabase auth/storage schemas
         run: psql -v ON_ERROR_STOP=1 -f supabase/tests/bootstrap.sql
       - name: Apply real Supabase migration
-        run: psql -v ON_ERROR_STOP=1 -f supabase/migrations/202612310001_core.sql
+        run: |
+          for migration in supabase/migrations/*.sql; do
+            psql -v ON_ERROR_STOP=1 -f "$migration"
+          done
       - name: Verify RLS, friends, groups, bills and partial confirmation
         run: psql -v ON_ERROR_STOP=1 -f supabase/tests/core-smoke.sql
