@@ -1,0 +1,176 @@
+'use client';
+
+import {createContext,useContext,useEffect,useMemo,useState,type FormEvent,type ReactNode} from 'react';
+import type {Session} from '@supabase/supabase-js';
+import {isValidEmail,normalizeEmail,normalizeVietnamesePhone,safeAuthError,validatePassword} from '../../../../packages/core/src/auth';
+import {authClient,isAuthConfigured} from '../../lib/supabase';
+
+type Screen='login'|'register'|'forgot'|'phone'|'verify'|'change';
+type AuthIdentity={userId:string;email:string|null;configured:boolean;logout:()=>Promise<void>;openLogin:()=>void};
+const AuthContext=createContext<AuthIdentity>({
+ userId:'demo',email:null,configured:false,logout:async()=>{},openLogin:()=>{}
+});
+export const useAuthIdentity=()=>useContext(AuthContext);
+
+function AuthForm({configured,onPreview,recovery}: {configured:boolean;onPreview?:()=>void;recovery:boolean}){
+ const [screen,setScreen]=useState<Screen>(recovery?'change':'login');
+ const [email,setEmail]=useState('');
+ const [password,setPassword]=useState('');
+ const [confirm,setConfirm]=useState('');
+ const [phone,setPhone]=useState('');
+ const [otp,setOtp]=useState('');
+ const [busy,setBusy]=useState(false);
+ const [notice,setNotice]=useState('');
+ const [isError,setIsError]=useState(false);
+ useEffect(()=>{if(recovery)setScreen('change');},[recovery]);
+ function change(next:Screen){setScreen(next);setNotice('');setIsError(false);setPassword('');setConfirm('');setOtp('');}
+ const headlines:Record<Screen,string>={
+  login:'Đăng nhập',register:'Tạo tài khoản',forgot:'Quên mật khẩu',
+  phone:'Đăng nhập bằng số điện thoại',verify:'Xác nhận mã SMS',change:'Đặt mật khẩu mới'
+ };
+ async function submit(e:FormEvent<HTMLFormElement>){
+  e.preventDefault();
+  if(busy||!authClient)return;
+  setNotice('');setIsError(false);
+  let normalized=normalizeEmail(email);
+  if(['login','register','forgot'].includes(screen)&&!isValidEmail(normalized)){
+   setIsError(true);setNotice('Nhập địa chỉ email hợp lệ.');return;
+  }
+  if(['login','register','change'].includes(screen)){
+   const issue=screen==='login' ? (!password?'Nhập mật khẩu.':null) : validatePassword(password);
+   if(issue){setNotice(issue);setIsError(true);return;}
+  }
+  if((screen==='register'||screen==='change')&&password!==confirm){
+   setNotice('Hai lần nhập mật khẩu không khớp.');setIsError(true);return;
+  }
+  const formatted=normalizeVietnamesePhone(phone);
+  if(['phone','verify'].includes(screen)&&!formatted){
+   setNotice('Số điện thoại Việt Nam không hợp lệ.');setIsError(true);return;
+  }
+  if(screen==='verify'&&!/^\d{4,8}$/.test(otp.trim())){
+   setNotice('Nhập mã OTP hợp lệ.');setIsError(true);return;
+  }
+  setBusy(true);
+  try{
+   switch(screen){
+    case 'login': {
+     const {error}=await authClient.auth.signInWithPassword({email:normalized,password});
+     if(error)throw error;
+     break;
+    }
+    case 'register': {
+     const {data,error}=await authClient.auth.signUp({
+      email:normalized,password,
+      options:{emailRedirectTo:window.location.origin+'/'}
+     });
+     if(error)throw error;
+     if(!data.session){setNotice('Nếu email đủ điều kiện đăng ký, hãy mở thư xác minh rồi quay lại đăng nhập.');setScreen('login');setPassword('');}
+     break;
+    }
+    case 'forgot': {
+     const {error}=await authClient.auth.resetPasswordForEmail(normalized,{
+      redirectTo:window.location.origin+'/'
+     });
+     if(error)throw error;
+     setNotice('Nếu email tồn tại, hệ thống sẽ gửi hướng dẫn đặt lại mật khẩu. Kiểm tra hộp thư và Spam.');
+     break;
+    }
+    case 'phone':{
+     const {error}=await authClient.auth.signInWithOtp({phone:formatted!});
+     if(error)throw error;
+     setNotice('Đã yêu cầu mã SMS. Kiểm tra tin nhắn để tiếp tục.');
+     setScreen('verify');
+     break;
+    }
+    case 'verify':{
+     const {error}=await authClient.auth.verifyOtp({phone:formatted!,token:otp.trim(),type:'sms'});
+     if(error)throw error;
+     break;
+    }
+    case 'change':{
+     const {error}=await authClient.auth.updateUser({password});
+     if(error)throw error;
+     setNotice('Mật khẩu đã thay đổi. Tài khoản hiện được đăng nhập.');
+     setPassword('');setConfirm('');
+     break;
+    }
+   }
+  }catch(error){setIsError(true);setNotice(safeAuthError(error instanceof Error?error.message:'Lỗi không xác định'));}
+  finally{setBusy(false);}
+ }
+ return <main className="authPage">
+  <div className="authCard">
+   <div className="authBrand">🛒 Sổ Chợ Chung</div>
+   <h1>{headlines[screen]}</h1>
+   <p className="authSub">Cùng ghi chép đi chợ, chia tiền và quản lý công nợ minh bạch.</p>
+   {!configured&&<div className="authWarning" role="status"><b>Chưa kết nối máy chủ tài khoản.</b> Giao diện đăng ký/đăng nhập để kiểm tra. Không tạo tài khoản thật khi chưa cấu hình Supabase.</div>}
+   <div className="authTabs">
+    <button type="button" className={screen==='login'?'chosen':''} onClick={()=>change('login')}>Đăng nhập</button>
+    <button type="button" className={screen==='register'?'chosen':''} onClick={()=>change('register')}>Đăng ký</button>
+   </div>
+   <form onSubmit={submit}>
+    {['login','register','forgot'].includes(screen)&&<label>Email / Gmail
+      <input type="email" autoComplete="email" required value={email} onChange={e=>setEmail(e.target.value)} placeholder="ten@gmail.com"/>
+     </label>}
+    {['login','register','change'].includes(screen)&&<label>Mật khẩu
+      <input type="password" minLength={screen==='login'?1:8} autoComplete={screen==='login'?'current-password':'new-password'} required value={password} onChange={e=>setPassword(e.target.value)} placeholder={screen==='login'?'Nhập mật khẩu':'Tối thiểu 8 ký tự'}/>
+     </label>}
+    {['register','change'].includes(screen)&&<label>Xác nhận mật khẩu
+      <input type="password" autoComplete="new-password" required value={confirm} onChange={e=>setConfirm(e.target.value)} placeholder="Nhập lại mật khẩu"/>
+     </label>}
+    {['phone','verify'].includes(screen)&&<label>Số điện thoại Việt Nam
+      <input type="tel" autoComplete="tel" required value={phone} onChange={e=>setPhone(e.target.value)} placeholder="0912 345 678"/>
+     </label>}
+    {screen==='verify'&&<label>Mã SMS OTP
+      <input inputMode="numeric" autoComplete="one-time-code" required value={otp} onChange={e=>setOtp(e.target.value)} placeholder="Nhập mã nhận được"/>
+     </label>}
+    {notice&&<div role={isError?'alert':'status'} className={isError?'authError':'authSuccess'}>{notice}</div>}
+    <button className="primary authSubmit" disabled={busy||!configured}>
+     {busy?'Đang xử lý...':screen==='login'?'Đăng nhập':screen==='register'?'Tạo tài khoản':screen==='forgot'?'Gửi email đặt lại mật khẩu':screen==='phone'?'Gửi mã OTP':screen==='verify'?'Xác minh SMS':'Đổi mật khẩu'}
+    </button>
+   </form>
+   <div className="authLinks">
+    {screen==='login'&&<><button onClick={()=>change('forgot')}>Quên mật khẩu?</button><button onClick={()=>change('phone')}>Đăng nhập bằng SMS</button></>}
+    {screen!=='login'&&<button onClick={()=>change('login')}>Quay về đăng nhập</button>}
+   </div>
+   {screen==='phone'&&<p className="authHint">Đăng nhập SMS cần bật nhà cung cấp gửi tin và tính phí SMS ở Supabase.</p>}
+   {onPreview&&<button className="soft authPreview" onClick={onPreview}>Vào bản demo không cần tài khoản</button>}
+   <p className="authHint">Phiên đăng nhập sẽ được ghi nhớ an toàn theo cơ chế Supabase Auth. Không lưu mật khẩu dạng chữ thường. Dữ liệu bill hiện vẫn là bản thử cục bộ, chưa đồng bộ giữa Web và App.</p>
+  </div>
+ </main>;
+}
+export function AuthGate({children}:{children:ReactNode}){
+ const [session,setSession]=useState<Session|null>(null);
+ const [loaded,setLoaded]=useState(!isAuthConfigured);
+ const [previewAuth,setPreviewAuth]=useState(false);
+ const [recovery,setRecovery]=useState(false);
+ useEffect(()=>{
+  if(!authClient)return;
+  let active=true;
+  const client=authClient;
+  const {data:{subscription}}=client.auth.onAuthStateChange((event,next)=>{
+   if(!active)return;
+   setSession(next);
+   if(event==='PASSWORD_RECOVERY')setRecovery(true);
+   if(event==='SIGNED_OUT')setRecovery(false);
+   setLoaded(true);
+  });
+  client.auth.getSession().then(({data,error})=>{
+   if(!active)return;
+   if(!error)setSession(data.session);
+   setLoaded(true);
+  }).catch(()=>{if(active)setLoaded(true);});
+  return()=>{active=false;subscription.unsubscribe();};
+ },[]);
+ const identity=useMemo<AuthIdentity>(()=>({
+  userId:session?.user.id??'demo',email:session?.user.email??null,
+  configured:isAuthConfigured,
+  logout:async()=>{if(authClient){const {error}=await authClient.auth.signOut();if(error)throw error;}},
+  openLogin:()=>{if(!isAuthConfigured)setPreviewAuth(true);}
+ }),[session]);
+ if(!loaded)return <div className="authPage"><div role="status" className="authCard">Đang kiểm tra phiên đăng nhập...</div></div>;
+ if((isAuthConfigured&&(!session||recovery))||previewAuth){
+  return <AuthForm configured={isAuthConfigured} recovery={recovery} onPreview={!isAuthConfigured?()=>setPreviewAuth(false):undefined}/>;
+ }
+ return <AuthContext.Provider value={identity}><div key={identity.userId}>{children}</div></AuthContext.Provider>;
+}
