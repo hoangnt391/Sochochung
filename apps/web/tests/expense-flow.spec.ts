@@ -1,27 +1,45 @@
 import { test, expect } from '@playwright/test';
-test('giao diện không tràn ngang ở điện thoại/tablet/desktop', async ({page})=>{
- await page.goto('/');
- await expect(page.getByText('Sổ Chợ Chung').first()).toBeVisible();
- const overflow=await page.evaluate(()=>document.documentElement.scrollWidth-window.innerWidth);
- expect(overflow).toBeLessThanOrEqual(2);
+
+// The page renders server HTML first; wait until React has restored persisted demo data
+// and attached the button handlers before performing user actions.
+async function ready(page: import('@playwright/test').Page) {
+  await page.goto('/');
+  await expect(page.locator('main[data-ready="true"]')).toBeVisible();
+}
+const navigation=(page:import('@playwright/test').Page,name:string)=>
+  page.locator('button:visible').filter({hasText:name}).first();
+
+test('giao diện responsive không tràn ngang ở điện thoại, tablet và desktop',async ({page})=>{
+  await ready(page);
+  await expect(page.getByRole('heading',{name:'Trang chủ'})).toBeVisible();
+  const overflow=await page.evaluate(()=>document.documentElement.scrollWidth - window.innerWidth);
+  expect(overflow).toBeLessThanOrEqual(2);
+  await navigation(page,'Đi chợ').click();
+  await expect(page.getByRole('heading',{name:'Danh sách bill'})).toBeVisible();
+  const overflowBills=await page.evaluate(()=>document.documentElement.scrollWidth-window.innerWidth);
+  expect(overflowBills).toBeLessThanOrEqual(2);
 });
-test('tạo bill bằng ghi tay và tự cộng tiền',async ({page})=>{
- await page.goto('/');
- await page.getByRole('button',{name:/Thêm bill/}).first().click();
- await page.getByLabel('Nhập tự do, mỗi dòng một khoản').fill('60k trả\n35k trứng\n5k hành hoa\n10k mắm tôm\n15k đậu\n20k tương ớt');
- await expect(page.getByText('145.000đ').first()).toBeVisible();
- await page.getByRole('button',{name:'Lưu bill mới'}).click();
- await expect(page.getByText('145.000đ').first()).toBeVisible();
- await page.reload();
- await page.getByRole('button',{name:/Đi chợ/}).first().click();
- await expect(page.getByText('145.000đ').first()).toBeVisible();
+test('nhập nhanh nhiều dòng, cộng tiền 145.000đ, giữ bill sau tải lại',async ({page})=>{
+  await ready(page);
+  await navigation(page,'Thêm bill').click();
+  await expect(page.getByRole('heading',{name:'Thêm bill mới'})).toBeVisible();
+  await page.getByLabel('Nhập tự do, mỗi dòng một khoản').fill('60k trả\n35k trứng\n5k hành hoa\n10k mắm tôm\n15k đậu\n20k tương ớt');
+  await expect(page.getByText('145.000đ').first()).toBeVisible();
+  await page.getByRole('button',{name:'Lưu bill mới'}).click();
+  await expect(page.getByRole('heading',{name:'Danh sách bill'})).toBeVisible();
+  await expect(page.getByText('145.000đ').first()).toBeVisible();
+  await page.reload();
+  await expect(page.locator('main[data-ready="true"]')).toBeVisible();
+  await navigation(page,'Đi chợ').click();
+  await expect(page.getByText('145.000đ').first()).toBeVisible();
 });
-test('thành viên không có nút sửa/xóa bill',async ({page})=>{
- await page.goto('/');
- await page.getByRole('button',{name:'Mở trang cá nhân'}).click();
- await page.getByRole('button',{name:'Bình',exact:true}).click();
- await page.getByRole('button',{name:/Đi chợ/}).first().click();
- await page.locator('tbody tr').first().click();
- await expect(page.getByText('Chỉ trưởng nhóm được sửa hoặc xóa bill đã lưu.')).toBeVisible();
- await expect(page.getByRole('button',{name:'Sửa bill'})).toHaveCount(0);
+test('thành viên khác không thể bấm sửa hoặc xóa bill đã lưu',async ({page})=>{
+  await ready(page);
+  await page.getByRole('button',{name:'Mở trang cá nhân'}).click();
+  await expect(page.getByRole('heading',{name:'Trang cá nhân'})).toBeVisible();
+  await page.getByRole('button',{name:'Bình',exact:true}).click();
+  await navigation(page,'Đi chợ').click();
+  await page.locator('tbody tr').first().click();
+  await expect(page.getByText('Chỉ trưởng nhóm được sửa hoặc xóa bill đã lưu.')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Sửa bill'})).toHaveCount(0);
 });
