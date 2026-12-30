@@ -31,3 +31,9 @@
 .authPreview{width:100%}
 .authHint{font-size:12px;color:#526b5c;line-height:1.65;margin-top:16px}
 @media(max-width:390px){.authCard{padding:19px 16px}.authCard h1{font-size:23px}.authLinks{gap:6px}}
+
+/* Live forms: responsive controls, accessible labels and no horizontal clipping. */
+.smallLabel{margin:0;font-size:12px}.groupSelect,select{width:100%;min-height:44px;padding:10px;border:1px solid #d3e2d8;border-radius:10px;color:#18372b;background:#fff;font:inherit;margin-top:6px}
+.groupSelect{width:min(260px,75vw)}.checkboxLabel{display:flex;align-items:center;gap:10px;line-height:1.5}
+.checkboxLabel input[type=checkbox]{width:20px;height:20px;flex:0 0 auto}
+@media(max-width:800px){.editor{display:flex;flex-direction:column;align-items:stretch}.editor>.panel{min-width:0;width:100%}.content{padding-bottom:120px}.topbar h1{font-size:19px}.topbar{min-width:0}.groupSelect{max-width:100%}.billcard{flex-wrap:wrap}.tablewrap{max-width:100%}}
