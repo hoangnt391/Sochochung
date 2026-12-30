@@ -34,7 +34,7 @@ export default function App(){
  const [checked,setChecked]=useState<string[]>(['An']);
  const [receipt,setReceipt]=useState('');
  const [selectedId,setSelectedId]=useState('');
- const [period,setPeriod]=useState<'day'|'month'|'all'>('day');
+ const [period,setPeriod]=useState<'day'|'month'|'all'>('all');
  const [payAmount,setPayAmount]=useState('');
  const [method,setMethod]=useState<'bank'|'cash'>('bank');
  const [friendQuery,setFriendQuery]=useState('');
