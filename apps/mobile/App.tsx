@@ -1,179 +1,319 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import React,{useCallback,useEffect,useMemo,useState} from 'react';
+import {ActivityIndicator,Alert,AppState,Image,KeyboardAvoidingView,Linking,Platform,Pressable,ScrollView,StatusBar,StyleSheet,Text,TextInput,useWindowDimensions,View} from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import {File} from 'expo-file-system';
 import {MobileAuthGate} from './Auth';
-import { billTotal, parseQuickEntry, type Bill } from '../../packages/core/src/index';
-import { createPayment, decidePayment, debtSuggestions, demoLedger, fromQuickText, insertBill, ledgerBalance, totalExpenses, type GroupLedger } from '../../packages/core/src/store';
-
-type Tab='home'|'bills'|'new'|'debt'|'group'|'profile';
-const STORAGE_PREFIX='sochochung.preview.v3';
-const GREEN='#16664c', BG='#f6f9f5', INK='#19352b', MUTED='#6e8275';
-const price=(n:number)=>Math.round(n).toLocaleString('vi-VN')+'đ';
+import {mobileAuth} from './supabase';
+import {parseQuickEntry} from '../../packages/core/src/index';
+import {
+ myProfile,saveProfile,findContact,listFriendRequests,listFriends,requestFriend,respondFriend,
+ listGroups,createGroup,listMembers,inviteFriend,listGroupInvites,respondGroupInvite,
+ listBills,quickItems,saveCloudBill,deleteCloudBill,closeMonth,
+ listBalances,transfersOf,listPayments,reportPayment,decideCloudPayment,uploadBankQr,getBankQr,
+ uploadReceipt,getReceiptUrl,type Profile,type Group,type Member,type FriendRequest,type GroupInvite,
+ type CloudBill,type CloudPayment,type Balance
+} from '../../packages/core/src/cloud';
+type Tab='home'|'bills'|'new'|'debt'|'friends'|'profile';
+type Identity={userId:string;email:string|null;signOut:()=>Promise<void>;configured:boolean};
+const GREEN='#176b4d',INK='#1a3b2c',MUTED='#5d7166',BG='#f5f9f5';
+const money=(n:number)=>Math.round(n).toLocaleString('vi-VN')+'đ';
 const today=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');};
-const fresh=()=>new Date().toISOString();
-const err=(e:unknown)=>Alert.alert('Chưa thực hiện được',e instanceof Error?e.message:'Hãy thử lại.');
-function Action({label,onPress,secondary=false,disabled=false}: {label:string,onPress:()=>void,secondary?:boolean,disabled?:boolean}) {
- return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={[styles.action,secondary&&styles.secondary,disabled&&{opacity:.45}]}><Text style={[styles.actionText,secondary&&{color:GREEN}]}>{label}</Text></Pressable>;
-}
 function Card({children}:React.PropsWithChildren){return <View style={styles.card}>{children}</View>;}
-function Label({children}:React.PropsWithChildren){return <Text style={styles.label}>{children}</Text>;}
-function Chip({label,active,onPress}: {label:string,active:boolean,onPress:()=>void}) {
- return <Pressable onPress={onPress} style={[styles.chip,active&&{backgroundColor:GREEN}]}><Text style={[styles.chipText,active&&{color:'#fff'}]}>{label}</Text></Pressable>;
+function Button({children,onPress,secondary=false,disabled=false,danger=false}:React.PropsWithChildren<{onPress:()=>void;secondary?:boolean;disabled?:boolean;danger?:boolean}>){
+ return <Pressable accessibilityRole="button" accessibilityState={{disabled}} disabled={disabled} onPress={onPress}
+ style={[styles.button,secondary&&styles.secondary,danger&&styles.danger,disabled&&{opacity:.45}]}>
+ <Text style={[styles.buttonText,(secondary||danger)&&{color:danger?'#a8322f':GREEN}]}>{children}</Text></Pressable>;
 }
-function DemoApp({accountId,accountEmail,configured,signOut}:{accountId:string;accountEmail:string|null;configured:boolean;signOut:()=>Promise<void>}){
- const storageKey=STORAGE_PREFIX+'.'+accountId;
+function Label({children}:React.PropsWithChildren){return <Text style={styles.label}>{children}</Text>;}
+function Choice({title,checked,onPress}: {title:string;checked:boolean;onPress:()=>void}){
+ return <Pressable accessibilityRole="checkbox" accessibilityState={{checked}} onPress={onPress} style={styles.choice}><Text style={styles.strong}>{checked?'☑':'□'}　{title}</Text></Pressable>;
+}
+function Row({label,value,positive=false}:{label:string;value:string;positive?:boolean}){
+ return <View style={styles.row}><Text style={styles.rowLabel}>{label}</Text><Text style={[styles.rowValue,positive&&{color:GREEN}]}>{value}</Text></View>;
+}
+function LiveApp({identity}:{identity:Identity}){
+ const client=mobileAuth!;
  const {width}=useWindowDimensions();
+ const {userId,email,signOut}=identity;
  const [tab,setTab]=useState<Tab>('home');
- const [actor,setActor]=useState('An');
- const [state,setState]=useState<GroupLedger>(demoLedger());
- const [qr,setQr]=useState<Record<string,string>>({});
- const [ready,setReady]=useState(false);
- const [raw,setRaw]=useState('60k trả\n35k trứng\n5k hành hoa\n10k mắm tôm\n15k đậu\n20k tương ớt');
- const [store,setStore]=useState('Chợ dân sinh');
+ const [groups,setGroups]=useState<Group[]>([]);
+ const [groupId,setGroupId]=useState('');
+ const [members,setMembers]=useState<Member[]>([]);
+ const [bills,setBills]=useState<CloudBill[]>([]);
+ const [balances,setBalances]=useState<Balance[]>([]);
+ const [payments,setPayments]=useState<CloudPayment[]>([]);
+ const [profile,setProfile]=useState<Profile|null>(null);
+ const [friends,setFriends]=useState<Member[]>([]);
+ const [requests,setRequests]=useState<FriendRequest[]>([]);
+ const [invites,setInvites]=useState<GroupInvite[]>([]);
+ const [groupName,setGroupName]=useState('');
+ const [search,setSearch]=useState('');
+ const [found,setFound]=useState<{id:string;display_name:string}[]>([]);
+ const [raw,setRaw]=useState('');
+ const [shop,setShop]=useState('');
  const [note,setNote]=useState('');
  const [date,setDate]=useState(today());
- const [checked,setChecked]=useState<string[]>([]);
- const [receipt,setReceipt]=useState('');
- const [selectedId,setSelectedId]=useState('');
- const [period,setPeriod]=useState<'day'|'month'|'all'>('all');
- const [payAmount,setPayAmount]=useState('');
+ const [participants,setParticipants]=useState<string[]>([]);
+ const [receipt,setReceipt]=useState<{uri:string;name:string}|null>(null);
+ const [editId,setEditId]=useState<string|null>(null);
+ const [filter,setFilter]=useState<'all'|'day'|'month'>('all');
+ const [selected,setSelected]=useState<string|null>(null);
+ const [to,setTo]=useState('');
+ const [pay,setPay]=useState('');
  const [method,setMethod]=useState<'bank'|'cash'>('bank');
- const [friendQuery,setFriendQuery]=useState('');
  const [received,setReceived]=useState<Record<string,string>>({});
- useEffect(()=>{(async()=>{try{const saved=await AsyncStorage.getItem(storageKey);if(saved){const v=JSON.parse(saved);if(v.state?.members?.length&&Array.isArray(v.state.bills)&&Array.isArray(v.state.payments)){setState(v.state);}if(v.qr)setQr(v.qr);if(v.actor)setActor(v.actor);}}catch(e){console.warn('Không tải được dữ liệu demo',e);}finally{setReady(true);}})();},[]);
- useEffect(()=>{if(ready){AsyncStorage.setItem(storageKey,JSON.stringify({state,qr,actor})).catch(e=>console.warn(e));}},[ready,state,qr,actor]);
- const balance=useMemo(()=>ledgerBalance(state),[state]);
- const transfers=useMemo(()=>debtSuggestions(state),[state]);
- const quick=useMemo(()=>parseQuickEntry(raw),[raw]);
- const amount=quick.reduce((s,x)=>s+(x.amount??0),0);
- const valid=quick.length>0&&quick.every(x=>x.amount!==null&&x.amount>0&&x.name.trim());
- const currentTransfer=transfers.find(t=>t.from===actor);
- const pending=state.payments.filter(p=>p.status==='pending');
- const activeBill=state.bills.find(b=>b.id===selectedId);
- const [friendPage,setFriendPage]=useState(false);
- async function chooseImage(kind:'qr'|'receipt'){
-  try {const result=await ImagePicker.launchImageLibraryAsync({mediaTypes:['images'],allowsEditing:false,quality:.7});if(result.canceled)return;const uri=result.assets[0]?.uri;if(!uri)return;
-  if(kind==='qr')setQr(old=>({...old,[actor]:uri}));else setReceipt(uri);}catch(e){err(e);}
+ const [qrUrl,setQrUrl]=useState('');
+ const [qrFile,setQrFile]=useState<{uri:string;name:string}|null>(null);
+ const [bank,setBank]=useState('');
+ const [holder,setHolder]=useState('');
+ const [myName,setMyName]=useState('');
+ const [discoverable,setDiscoverable]=useState(false);
+ const [loading,setLoading]=useState(true);
+ const [busy,setBusy]=useState(false);
+ const active=groups.find(g=>g.id===groupId);
+ const leader=active?.owner_id===userId;
+ const names=(id:string)=>members.find(x=>x.user_id===id)?.name||friends.find(x=>x.user_id===id)?.name||id.slice(0,8);
+ const preview=useMemo(()=>parseQuickEntry(raw),[raw]);
+ const previewMoney=preview.reduce((s,x)=>s+(x.amount||0),0);
+ const totals=balances.map(b=>({user_id:b.user_id,balance_vnd:Number(b.balance_vnd)}));
+ const suggested=transfersOf(totals);
+ const owing=suggested.filter(x=>x.from===userId);
+ const chosen=owing.find(x=>x.to===to)||owing[0];
+ const myBalance=Number(balances.find(b=>b.user_id===userId)?.balance_vnd||0);
+ const displayed=bills.filter(b=>filter==='all'||filter==='day'&&b.purchased_at===today()||filter==='month'&&b.purchased_at.slice(0,7)===today().slice(0,7));
+ const selectedBill=bills.find(b=>b.id===selected);
+ const notify=(s:string)=>Alert.alert('Sổ Chợ Chung',s);
+ const run=async(work:()=>Promise<void>,success?:string)=>{
+  if(busy)return;
+  setBusy(true);
+  try{await work();if(success)notify(success);}
+  catch(e){Alert.alert('Chưa thể thực hiện',e instanceof Error?e.message:'Kiểm tra mạng rồi thử lại.');}
+  finally{setBusy(false);}
+ };
+ const refreshPeople=useCallback(async()=>{
+  const [g,f,r,i]=await Promise.all([listGroups(client),listFriends(client,userId),listFriendRequests(client),listGroupInvites(client,userId)]);
+  setGroups(g);setFriends(f);setRequests(r);setInvites(i);
+  setGroupId(prev=>g.find(x=>x.id===prev)?prev:(g[0]?.id||''));
+ },[client,userId]);
+ const refreshLedger=useCallback(async(id:string)=>{
+  if(!id)return;
+  const [m,b,l,p]=await Promise.all([listMembers(client,id),listBills(client,id),listBalances(client,id),listPayments(client,id)]);
+  setMembers(m);setBills(b);setBalances(l);setPayments(p);
+ },[client]);
+ useEffect(()=>{let mounted=true;
+  (async()=>{try{
+   const [p,g,f,r,i]=await Promise.all([myProfile(client,userId),listGroups(client),listFriends(client,userId),listFriendRequests(client),listGroupInvites(client,userId)]);
+   if(!mounted)return;
+   setProfile(p);setMyName(p.display_name);setDiscoverable(p.discoverable);
+   setGroups(g);setFriends(f);setRequests(r);setInvites(i);setGroupId(g[0]?.id||'');
+  }catch(e){if(mounted)Alert.alert('Lỗi tải tài khoản',e instanceof Error?e.message:'Hãy kiểm tra mạng.');}
+  finally{if(mounted)setLoading(false);}
+  })();return()=>{mounted=false;};
+ },[client,userId]);
+ useEffect(()=>{
+  if(!groupId){setBills([]);setMembers([]);setPayments([]);setBalances([]);return;}
+  void refreshLedger(groupId).catch(e=>Alert.alert('Không tải được nhóm',e instanceof Error?e.message:'Kiểm tra mạng'));
+  const channel=client.channel('app-group-'+groupId)
+   .on('postgres_changes',{event:'*',schema:'public',table:'bills',filter:'group_id=eq.'+groupId},()=>void refreshLedger(groupId))
+   .on('postgres_changes',{event:'*',schema:'public',table:'payments',filter:'group_id=eq.'+groupId},()=>void refreshLedger(groupId))
+   .on('postgres_changes',{event:'*',schema:'public',table:'group_members',filter:'group_id=eq.'+groupId},()=>void refreshLedger(groupId)).subscribe();
+  const sub=AppState.addEventListener('change',state=>{if(state==='active')void refreshLedger(groupId);});
+  const timer=setInterval(()=>void refreshLedger(groupId),30000);
+  return()=>{sub.remove();clearInterval(timer);void client.removeChannel(channel);};
+ },[client,groupId,refreshLedger]);
+ useEffect(()=>{const receiver=to||owing[0]?.to;if(!receiver){setQrUrl('');return;}
+  let ok=true;getBankQr(client,receiver).then(x=>{if(ok)setQrUrl(x?.url||'');}).catch(()=>{if(ok)setQrUrl('');});
+  return()=>{ok=false;};
+ },[client,to,balances]);
+ function newBill(){
+  setRaw('');setShop('');setNote('');setDate(today());setParticipants([]);setEditId(null);setReceipt(null);setTab('new');
  }
- function save(){
+ function startEdit(b:CloudBill){
+  if(!leader){notify('Chỉ trưởng nhóm được sửa hóa đơn đã lưu.');return;}
+  setEditId(b.id);setRaw(b.bill_items.map(i=>i.name+' '+i.unit_price_vnd+'đ').join('\n'));
+  setShop(b.shop);setNote(b.note);setDate(b.purchased_at);setParticipants(b.bill_shares.map(s=>s.user_id));setTab('new');
+ }
+ async function pick(type:'qr'|'receipt'){
   try{
-   if(!valid)throw new Error('Kiểm tra các dòng thiếu tên hoặc giá tiền.');
-   const id='bill-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,7);
-   const bill:Bill={...fromQuickText(raw,actor,checked,date,id),store,note,receiptUri:receipt||undefined};
-   setState(insertBill(state,actor,bill));
-   setSelectedId(bill.id);setTab('bills');setRaw('');setNote('');setReceipt('');
-   Alert.alert('Đã thêm bill',price(billTotal(bill))+' · người mua: '+actor);
-  }catch(e){err(e);}
+   const result=await ImagePicker.launchImageLibraryAsync({mediaTypes:['images'],quality:.8,allowsEditing:false});
+   if(result.canceled||!result.assets.length)return;
+   const image=result.assets[0];
+   const payload={uri:image.uri,name:image.fileName||('photo-'+Date.now()+'.jpg')};
+   if(type==='qr')setQrFile(payload);else setReceipt(payload);
+  }catch(e){notify(e instanceof Error?e.message:'Không thể mở thư viện ảnh.');}
  }
- function pay(){
-  if(!currentTransfer)return;
-  try {
-   const money=payAmount.trim()?Number(payAmount.replace(/[.,\s]/g,'')):currentTransfer.amount;
-   setState(createPayment(state,actor,{id:'pay-'+Date.now().toString(36),recipientId:currentTransfer.to,amount:money,method,createdAt:fresh()}));
-   setPayAmount('');
-   Alert.alert('Đang chờ xác nhận','Bên nhận phải kiểm tra và xác thực trước khi trừ công nợ.');
-  }catch(e){err(e);}
- }
- function verify(id:string,amountReceived:number){
-  try{setState(decidePayment(state,actor,id,amountReceived,fresh()));Alert.alert('Đã ghi nhận','Công nợ được tính lại theo số tiền thực nhận.');}catch(e){err(e);}
- }
- function row(left:string,right:string,good=false){return <View style={styles.line}><Text style={styles.muted}>{left}</Text><Text style={[styles.bold,good&&{color:GREEN}]}>{right}</Text></View>;}
- function heading(text:string){return <Text style={styles.heading}>{text}</Text>;}
- const content=()=>{
+ const formInput=(label:string,value:string,change:(value:string)=>void,opts?:{placeholder?:string;multiline?:boolean;keyboardType?:'numeric'|'email-address'|'default'})=><>
+  <Label>{label}</Label>
+  <TextInput accessibilityLabel={label} style={[styles.input,opts?.multiline&&{minHeight:132,textAlignVertical:'top'}]}
+   value={value} onChangeText={change} placeholder={opts?.placeholder} multiline={opts?.multiline} keyboardType={opts?.keyboardType||'default'} autoCorrect={false}/>
+ </>;
+ function heading(title:string){return <Text style={styles.heading}>{title}</Text>;}
+ function groupTitle(){return <View style={styles.chips}>{groups.map(g=><Pressable key={g.id} accessibilityRole="button" onPress={()=>setGroupId(g.id)} style={[styles.chip,g.id===groupId&&styles.chipActive]}><Text style={[styles.chipText,g.id===groupId&&{color:'#fff'}]}>{g.name}</Text></Pressable>)}</View>;}
+ function content(){
+  if(loading)return <View style={styles.center}><ActivityIndicator color={GREEN}/><Text style={styles.hint}>Đang tải dữ liệu máy chủ...</Text></View>;
+  if(tab==='profile')return <>
+   <Card>{heading('Hồ sơ tài khoản')}{formInput('Tên hiển thị',myName,setMyName)}
+    <Text style={styles.hint}>Email/SĐT đăng nhập: {email||'Số điện thoại'}</Text>
+    <Choice title="Cho phép tìm tôi bằng email hoặc số điện thoại đã xác minh" checked={discoverable} onPress={()=>setDiscoverable(x=>!x)}/>
+    <Button disabled={busy} onPress={()=>void run(async()=>{await saveProfile(client,userId,myName,discoverable);setProfile(await myProfile(client,userId));},'Đã lưu hồ sơ.')}>Lưu hồ sơ</Button>
+   </Card>
+   <Card>{heading('Ảnh QR ngân hàng nhận tiền')}
+    {formInput('Tên ngân hàng',bank,setBank)}
+    {formInput('Chủ tài khoản nhận',holder,setHolder)}
+    <Button secondary onPress={()=>void pick('qr')}>🖼️ Chọn ảnh QR</Button>
+    {qrFile&&<Image source={{uri:qrFile.uri}} style={styles.qr}/>}
+    <Button disabled={!qrFile||busy} onPress={()=>void run(async()=>{
+     if(!qrFile)throw Error('Chưa chọn ảnh QR.');
+     await uploadBankQr(client,userId,await new File(qrFile.uri).arrayBuffer(),qrFile.name.split('.').pop(),bank,holder);setQrFile(null);
+    },'Đã lưu QR lên máy chủ. Người trả nợ trong nhóm có thể xem mã này.')}>Lưu QR ngân hàng</Button>
+   </Card>
+   <Button danger onPress={()=>void signOut().catch(e=>Alert.alert('Không thể đăng xuất',String(e)))}>Đăng xuất</Button>
+  </>;
+  if(tab==='friends')return <>
+   <Card>{heading('Tạo nhóm mới')}{formInput('Tên nhóm',groupName,setGroupName,{placeholder:'VD: Nhà chung'})}
+    <Button disabled={!groupName.trim()||busy} onPress={()=>void run(async()=>{const id=await createGroup(client,groupName);setGroupName('');await refreshPeople();setGroupId(id);},'Đã tạo nhóm thành công.')}>Tạo nhóm</Button></Card>
+   {heading('Các nhóm của bạn')}{groupTitle()}
+   <Card>{heading('Tìm và kết bạn')}{formInput('Email hoặc SĐT đã xác minh',search,setSearch,{placeholder:'ten@gmail.com / +849xxxxxxxx'})}
+    <Button disabled={!search.trim()||busy} onPress={()=>void run(async()=>{setFound(await findContact(client,search));})}>Tìm bạn</Button>
+    {found.map(x=><View key={x.id}><Row label={x.display_name} value="Tài khoản"/><Button secondary onPress={()=>void run(async()=>{await requestFriend(client,x.id);await refreshPeople();},'Đã gửi lời mời.')}>Gửi kết bạn</Button></View>)}
+   </Card>
+   {heading('Lời mời kết bạn')}
+   {requests.filter(r=>r.status==='pending'&&r.receiver_id===userId).map(r=><Card key={r.id}>
+     <Text>Yêu cầu từ {r.sender_id.slice(0,8)}…</Text>
+     <View style={styles.two}><Button onPress={()=>void run(async()=>{await respondFriend(client,r.id,true);await refreshPeople();},'Đã kết bạn.')}>Chấp nhận</Button><Button danger onPress={()=>void run(async()=>{await respondFriend(client,r.id,false);await refreshPeople();})}>Từ chối</Button></View>
+   </Card>)}
+   {heading('Danh sách bạn bè')}
+   {friends.map(f=><Card key={f.user_id}><Row label={f.name} value="Bạn bè"/>
+    {leader&&groupId&&!members.some(m=>m.user_id===f.user_id)&&<Button secondary onPress={()=>void run(async()=>{await inviteFriend(client,groupId,f.user_id);},'Đã mời vào nhóm.')}>Mời vào nhóm {active?.name}</Button>}</Card>)}
+   {heading('Lời mời nhóm')}
+   {invites.map(i=><Card key={i.id}><Text>Nhóm {i.group_id.slice(0,8)}…</Text><View style={styles.two}><Button onPress={()=>void run(async()=>{await respondGroupInvite(client,i.id,true);await refreshPeople();},'Đã tham gia nhóm.')}>Tham gia</Button><Button danger onPress={()=>void run(async()=>{await respondGroupInvite(client,i.id,false);await refreshPeople();})}>Từ chối</Button></View></Card>)}
+   {active&&<Card>{heading('Thành viên '+active.name)}{members.map(m=><Row key={m.user_id} label={m.name} value={m.user_id===active.owner_id?'Trưởng nhóm':'Thành viên'}/>)}
+    {leader&&<Button danger onPress={()=>Alert.alert('Chốt sổ tháng?', 'Sau khi chốt không thể sửa/xóa bill của tháng này. Công nợ chưa thanh toán vẫn được giữ nguyên.',[{text:'Hủy'},{text:'Chốt kỳ',onPress:()=>void run(async()=>{await closeMonth(client,groupId,today().slice(0,7));},'Đã chốt kỳ.')}])}>Chốt kỳ tháng này</Button>}
+   </Card>}
+  </>;
+  if(!groupId)return <Card>{heading('Chưa có nhóm') }<Text style={styles.hint}>Bạn cần tạo nhóm hoặc tham gia lời mời trước khi ghi hóa đơn và công nợ.</Text><Button onPress={()=>setTab('friends')}>Tạo nhóm / xem lời mời</Button></Card>;
   if(tab==='home')return <>
-    <View style={styles.hero}><Text style={styles.heroTag}>Tổng chi nhóm · {state.name}</Text><Text style={styles.heroMoney}>{price(totalExpenses(state))}</Text><View style={styles.heroGrid}><View><Text style={styles.heroTag}>Bạn đã ứng</Text><Text style={styles.heroMini}>{price(state.bills.filter(x=>x.creatorId===actor).reduce((s,b)=>s+billTotal(b),0))}</Text></View><View><Text style={styles.heroTag}>Số dư của bạn</Text><Text style={styles.heroMini}>{balance[actor]>=0?'+':'−'}{price(Math.abs(balance[actor]))}</Text></View></View></View>
-    <View style={styles.two}><Action label="＋ Thêm bill" onPress={()=>setTab('new')}/><Action label="💰 Công nợ" secondary onPress={()=>setTab('debt')}/></View>
-    {heading('Hóa đơn gần đây')}
-    {state.bills.slice().reverse().slice(0,5).map(b=><Pressable key={b.id} onPress={()=>{setSelectedId(b.id);setTab('bills');}}><Card>{row((b.store||'Đi chợ')+' · '+b.creatorId,price(billTotal(b)))}<Text style={styles.tiny}>{b.date} · {b.items.length} khoản mua</Text></Card></Pressable>)}
-    <Text style={styles.notice}>BẢN TEST NỘI BỘ: dữ liệu đang lưu trong máy, chưa đồng bộ máy chủ. Chuyển tài khoản phía trên chỉ mô phỏng các thành viên.</Text>
+   <View style={styles.hero}><Text style={styles.heroNote}>Tổng chi · {active?.name}</Text><Text style={styles.heroMoney}>{money(bills.reduce((s,b)=>s+Number(b.total_vnd),0))}</Text>
+     <Text style={styles.heroNote}>Số dư của bạn: {myBalance>=0?'+':'−'}{money(Math.abs(myBalance))}</Text></View>
+   <View style={styles.two}><Button onPress={newBill}>＋ Thêm bill</Button><Button secondary onPress={()=>setTab('debt')}>Công nợ</Button></View>
+   {heading('Hóa đơn gần đây')}
+   {bills.slice(0,6).map(b=><Pressable key={b.id} onPress={()=>{setSelected(b.id);setTab('bills');}}><Card><Row label={b.shop||'Đi chợ'} value={money(Number(b.total_vnd))}/><Text style={styles.hint}>{b.purchased_at} · {names(b.payer_id)} ứng tiền</Text></Card></Pressable>)}
+   {!bills.length&&<Text style={styles.hint}>Chưa có hóa đơn, hãy thêm bill đầu tiên.</Text>}
   </>;
   if(tab==='bills')return <>
-    <View style={styles.chips}><Chip label="Ngày" active={period==='day'} onPress={()=>setPeriod('day')}/><Chip label="Tháng" active={period==='month'} onPress={()=>setPeriod('month')}/><Chip label="Tất cả" active={period==='all'} onPress={()=>setPeriod('all')}/></View>
-    {heading('Danh sách bill · '+state.bills.length+' hóa đơn')}
-    {state.bills.filter(b=>period==='all'||period==='day'&&b.date===today()||period==='month'&&b.date.slice(0,7)===today().slice(0,7)).slice().reverse().map(b=><Pressable key={b.id} onPress={()=>setSelectedId(selectedId===b.id?'':b.id)}><Card>{row((b.store||'Chợ')+' · '+b.creatorId,price(billTotal(b)))}<Text style={styles.tiny}>{b.date} · chia cho {b.participants.join(', ')}</Text>{selectedId===b.id&&<View style={{marginTop:8}}>{b.items.map((it,i)=><View key={i}>{row(it.name,price(it.quantity*it.unitPrice))}</View>)}{b.note?<Text style={styles.notice}>Ghi chú: {b.note}</Text>:null}{b.receiptUri?<Image source={{uri:b.receiptUri}} style={styles.receipt}/>:null}{actor!==state.leaderId?<Text style={styles.tiny}>🔒 Chỉ trưởng nhóm được sửa bill đã lưu.</Text>:<Text style={styles.tiny}>Trưởng nhóm: chức năng sửa/xóa có kiểm tra quyền tại core; sẽ nối với backend ở bản tiếp theo.</Text>}</View>}</Card></Pressable>)}
-    <Action label="＋ Tạo bill mới" onPress={()=>setTab('new')}/>
+   <View style={styles.chips}>{(['all','day','month'] as const).map((v,i)=><Pressable key={v} onPress={()=>setFilter(v)} style={[styles.chip,filter===v&&styles.chipActive]}><Text style={[styles.chipText,filter===v&&{color:'#fff'}]}>{['Tất cả','Hôm nay','Tháng này'][i]}</Text></Pressable>)}</View>
+   <Button onPress={newBill}>＋ Thêm bill</Button>{heading('Hóa đơn · '+displayed.length)}
+   {displayed.map(b=><Pressable key={b.id} onPress={()=>setSelected(selected===b.id?null:b.id)}><Card><Row label={b.shop||'Đi chợ'} value={money(Number(b.total_vnd))}/>
+    <Text style={styles.hint}>{b.purchased_at} · {names(b.payer_id)} ứng · chia cho {b.bill_shares.map(x=>names(x.user_id)).join(', ')}</Text>
+    {selected===b.id&&<>
+      {b.bill_items.map(i=><Row key={i.id} label={i.name+' × '+i.quantity} value={money(i.quantity*Number(i.unit_price_vnd))}/>)}
+      {b.note? <Text style={styles.hint}>Ghi chú: {b.note}</Text>:null}
+      {b.receipt_path&&<Button secondary onPress={()=>void run(async()=>{await Linking.openURL(await getReceiptUrl(client,b.receipt_path!));})}>Xem hóa đơn ảnh</Button>}
+      {leader&&<View style={styles.two}><Button secondary onPress={()=>startEdit(b)}>Sửa</Button><Button danger onPress={()=>Alert.alert('Xóa bill này?','Số dư công nợ sẽ được tính lại và giữ nhật ký.',[{text:'Hủy'},{text:'Xóa',style:'destructive',onPress:()=>void run(async()=>{await deleteCloudBill(client,b.id);await refreshLedger(groupId);setSelected(null);},'Đã xóa bill.')}])}>Xóa</Button></View>}
+    </>}
+   </Card></Pressable>)}
   </>;
   if(tab==='new')return <>
-    <Text style={styles.notice}>Người tạo bill ({actor}) tự động là người ứng tiền. Tích người chia riêng, có thể bỏ tích chính mình.</Text>
-    <Label>Tên cửa hàng</Label><TextInput style={styles.input} value={store} onChangeText={setStore} placeholder="Chợ, siêu thị..."/>
-    <Label>Ngày mua (YYYY-MM-DD)</Label><TextInput style={styles.input} value={date} onChangeText={setDate} placeholder="2026-12-30"/>
-    <Label>Nhập nhanh nhiều dòng</Label><TextInput style={[styles.input,{height:130,textAlignVertical:'top'}]} multiline value={raw} onChangeText={setRaw} placeholder={'60k trả\n35k trứng\nBánh cuốn + mì tôm 100k a Hội'}/>
-    <Text style={styles.tiny}>Ghi số tiền trước hoặc sau món, có thể dán từ ghi chú/Zalo.</Text>
-    {heading('Xem trước '+quick.length+' dòng')}
-    <Card>{quick.length?quick.map((x,i)=><View key={i}>{row(x.name||'Thiếu tên',x.amount===null?'Chưa đọc giá':price(x.amount))}{x.note?<Text style={styles.tiny}>Ghi chú dòng: {x.note}</Text>:null}</View>):<Text style={styles.muted}>Chưa nhập khoản mua nào.</Text>}{row('TỔNG BILL',price(amount),true)}</Card>
-    <Label>Ghi chú bill</Label><TextInput style={styles.input} value={note} onChangeText={setNote} placeholder="VD: mua hộ Bình"/>
-    <View style={styles.two}><Action label="🖼️ Chọn ảnh hóa đơn" onPress={()=>chooseImage('receipt')} secondary/></View>
-    {receipt?<Image source={{uri:receipt}} style={styles.receipt}/>:null}
-    <Text style={styles.tiny}>Ảnh hóa đơn được đính kèm; OCR tự động chưa được tích hợp vào bản test này.</Text>
-    {heading('Tích người chịu tiền')}
-    {state.members.map(m=><Pressable key={m} style={styles.choice} onPress={()=>setChecked(old=>old.includes(m)?old.filter(x=>x!==m):[...old,m])}><Text style={styles.bold}>{checked.includes(m)?'☑':'□'}　{m} {m===actor?'(người mua)':''}</Text></Pressable>)}
-    <Text style={styles.notice}>{checked.length} người được chọn · dự kiến {checked.length?price(Math.round(amount/checked.length)):'—'}/người</Text>
-    <Action label="Lưu bill và cập nhật công nợ" onPress={save} disabled={!valid||!checked.length}/>
-  </>;
-  if(tab==='debt')return <>
-    <View style={styles.hero}><Text style={styles.heroTag}>Số dư cộng dồn (không reset tháng)</Text><Text style={styles.heroMoney}>{balance[actor]>=0?'+':'−'}{price(Math.abs(balance[actor]))}</Text><Text style={styles.heroTag}>{balance[actor]>0?'Được nhận lại':balance[actor]<0?'Cần trả thêm':'Đã cân bằng'}</Text></View>
-    {heading('Công nợ nhóm')}
-    <Card>{state.members.map(m=><View key={m}>{row(m,(balance[m]>=0?'+':'−')+price(Math.abs(balance[m])))}</View>)}</Card>
-    {heading('Đề xuất bù trừ')}
-    {transfers.length?transfers.map((t,i)=><Card key={i}>{row(t.from+' → '+t.to,price(t.amount))}</Card>):<Card><Text style={styles.muted}>Không còn khoản nào phải trả.</Text></Card>}
-    {heading('Báo đã chuyển khoản / trả tiền mặt')}
-    {currentTransfer?<>
-      <Card>{row('Người trả',currentTransfer.from)}{row('Người nhận',currentTransfer.to)}{row('Công nợ tối đa',price(currentTransfer.amount))}
-      <View style={styles.chips}><Chip label="Chuyển khoản" active={method==='bank'} onPress={()=>setMethod('bank')}/><Chip label="Tiền mặt" active={method==='cash'} onPress={()=>setMethod('cash')}/></View>
-      {method==='bank'&&(qr[currentTransfer.to]?<Image source={{uri:qr[currentTransfer.to]}} style={styles.qr}/>:<Text style={styles.notice}>Người nhận chưa tải QR ngân hàng trong bản test.</Text>)}
-      <Label>Số tiền trả (có thể trả một phần)</Label><TextInput style={styles.input} value={payAmount} onChangeText={setPayAmount} keyboardType="numeric" placeholder={String(currentTransfer.amount)}/>
-      <Action label="Tôi đã trả · Gửi yêu cầu xác nhận" onPress={pay}/>
-      </Card>
-    </>:<Text style={styles.muted}>Tài khoản này hiện không phải trả tiền. Có thể chuyển sang người khác để test.</Text>}
-    {heading('Xác nhận tiền đã nhận')}
-    {pending.filter(p=>p.recipientId===actor).map(p=><Card key={p.id}>
-      {row(p.payerId+' báo đã trả',price(p.amount))}
-      <Text style={styles.tiny}>Hình thức: {p.method==='bank'?'Chuyển khoản':'Tiền mặt'}</Text>
-      <Label>Số tiền thực nhận</Label><TextInput style={styles.input} keyboardType="numeric" value={received[p.id]??String(p.amount)} onChangeText={s=>setReceived(old=>({...old,[p.id]:s}))}/>
-      <View style={styles.two}><Action label="Xác nhận nhận tiền" onPress={()=>verify(p.id,Number(received[p.id]??p.amount))}/><Action label="Chưa nhận" secondary onPress={()=>verify(p.id,0)}/></View>
-    </Card>)}
-    {pending.filter(p=>p.payerId===actor).map(p=><Card key={p.id}><Text style={styles.muted}>⏳ Chờ {p.recipientId} xác nhận {price(p.amount)}</Text></Card>)}
-    {heading('Lịch sử thanh toán')}
-    {state.payments.filter(p=>p.status!=='pending').map(p=><Card key={p.id}>{row(p.payerId+' → '+p.recipientId,price(p.confirmedAmount))}<Text style={styles.tiny}>{p.status==='confirmed'?'Đã xác nhận':'Đã từ chối'}</Text></Card>)}
-  </>;
-  if(tab==='group')return <>
-    <Card><Text style={styles.cardTitle}>🏡 {state.name}</Text><Text style={styles.muted}>Trưởng nhóm: {state.leaderId} · {state.members.length} người</Text></Card>
-    {heading('Thành viên nhóm')}
-    {state.members.map(m=><Card key={m}>{row(m,m===state.leaderId?'Trưởng nhóm':'Thành viên')}</Card>)}
-    <Action label={friendPage?'Quay lại nhóm':'Kết bạn bằng email / số điện thoại'} onPress={()=>setFriendPage(x=>!x)} secondary/>
-    {friendPage&&<Card><Label>Tìm kiếm bạn bè</Label><TextInput style={styles.input} value={friendQuery} onChangeText={setFriendQuery} placeholder="example@gmail.com hoặc số điện thoại"/><Text style={styles.notice}>Bản demo chưa kết nối tài khoản thật. Khi có backend, chỉ những email/số điện thoại đã xác minh và bật cho phép tìm kiếm mới xuất hiện.</Text></Card>}
-    <Text style={styles.notice}>Mời bạn, tạo nhiều nhóm và quản trị phân quyền sẽ đồng bộ sau khi cấu hình Supabase. Dữ liệu demo trong máy hiện là một nhóm cố định.</Text>
+   <Card>{heading(editId?'Sửa bill':'Tạo hóa đơn mới')}
+    <Text style={styles.hint}>Người nhập bill là người ứng tiền. Chỉ chia cho thành viên được tích chọn.</Text>
+    {formInput('Tên cửa hàng',shop,setShop,{placeholder:'Chợ sáng'})}
+    {formInput('Ngày mua (YYYY-MM-DD)',date,setDate)}
+    {formInput('Nhập danh sách mua hàng nhiều dòng',raw,setRaw,{multiline:true,placeholder:'60k chả\n35k trứng\nMì tôm 15k'})}
+    {formInput('Ghi chú',note,setNote)}
+    <Button secondary onPress={()=>void pick('receipt')}>🖼️ Đính kèm ảnh hóa đơn</Button>
+    {receipt&&<Text style={styles.hint}>Ảnh đã chọn: {receipt.name}</Text>}
+    {heading('Người chịu tiền')}
+    {members.map(m=><Choice key={m.user_id} title={m.name+(m.user_id===userId?' (bạn)':'')} checked={participants.includes(m.user_id)}
+     onPress={()=>setParticipants(old=>old.includes(m.user_id)?old.filter(x=>x!==m.user_id):[...old,m.user_id])}/>)}
+   </Card>
+   <Card>{heading('Kiểm tra tên món & số tiền')}
+    {preview.map((x,i)=><Row key={i} label={x.name||'Thiếu tên'} value={x.amount===null?'Thiếu giá':money(x.amount)}/>)}
+    <Row label="TỔNG BILL" value={money(previewMoney)} positive/>
+    <Text style={styles.hint}>Chia cho {participants.length} thành viên được tích. Tiền lẻ phân bổ tới 1đ.</Text>
+    <Button disabled={busy||!participants.length||!preview.length||preview.some(x=>x.amount===null||x.amount<=0)} onPress={()=>void run(async()=>{
+      quickItems(raw);let path:string|undefined;
+      if(receipt)path=await uploadReceipt(client,groupId,userId,await new File(receipt.uri).arrayBuffer(),receipt.name.split('.').pop());
+      await saveCloudBill(client,{groupId,raw,participants,shop,note,date,id:editId||undefined,receiptPath:path});
+      setEditId(null);setReceipt(null);setTab('bills');await refreshLedger(groupId);
+     },'Hóa đơn đã được lưu và đồng bộ máy chủ.')}>{editId?'Lưu sửa bill':'Lưu bill thật'}</Button>
+   </Card>
   </>;
   return <>
-    <Card>
-      <Text style={styles.cardTitle}>Tài khoản</Text>
-      <Text style={styles.notice}>{configured?'Email đã đăng nhập: '+(accountEmail||'Đã xác thực'):'Chế độ dùng thử không có đăng nhập thật.'}</Text>
-      {configured&&<Action label="Đăng xuất khỏi tài khoản" secondary onPress={()=>void signOut().catch(err)}/>}
-      <Text style={styles.tiny}>Đây chỉ là dữ liệu mẫu của tài khoản trên thiết bị. Dữ liệu bill CHƯA được đồng bộ về Supabase. Không nhập thông tin tài chính thật.</Text>
-    </Card>
-    <Card>{row('Người đang xem',actor)}<Text style={styles.notice}>Chuyển tài khoản dưới đây chỉ để kiểm thử quyền và xác nhận tiền, không phải đăng nhập thật.</Text>
-      <View style={styles.chips}>{state.members.map(m=><Chip key={m} label={m} active={actor===m} onPress={()=>{setActor(m);setChecked([]);}}/>)}</View>
-    </Card>
-    {heading('Ảnh QR ngân hàng của '+actor)}
-    <Card>{qr[actor]?<Image source={{uri:qr[actor]}} style={styles.qr}/>:<Text style={styles.muted}>Chưa có ảnh QR</Text>}<Action label="Tải ảnh QR từ thư viện" onPress={()=>chooseImage('qr')} secondary/></Card>
-    <Action label="Khôi phục dữ liệu mẫu (trên máy này)" secondary onPress={()=>Alert.alert('Khôi phục dữ liệu mẫu?','Mọi bill và giao dịch demo trên máy này sẽ mất.',[{text:'Hủy'},{text:'Khôi phục',style:'destructive',onPress:()=>{setState(demoLedger());setQr({});}}])}/>
+   <View style={styles.hero}><Text style={styles.heroNote}>Công nợ cộng dồn, không tự xóa qua tháng</Text><Text style={styles.heroMoney}>{money(Math.abs(myBalance))}</Text><Text style={styles.heroNote}>{myBalance<0?'Bạn còn phải trả':myBalance>0?'Bạn được nhận':'Đã cân bằng'}</Text></View>
+   {heading('Số dư từng thành viên')}
+   <Card>{balances.map(b=><Row key={b.user_id} label={names(b.user_id)} value={(Number(b.balance_vnd)>=0?'+':'−')+money(Math.abs(Number(b.balance_vnd)))}/>)}</Card>
+   {heading('Đề xuất thanh toán')}
+   {suggested.map((x,i)=><Card key={i}><Row label={names(x.from)+' → '+names(x.to)} value={money(x.amount)}/></Card>)}
+   {heading('Thanh toán công nợ')}
+   <Card>{owing.length?<>
+    <Label>Chọn người nhận tiền</Label><View style={styles.chips}>{owing.map(x=><Pressable key={x.to} onPress={()=>setTo(x.to)} style={[styles.chip,(to||owing[0].to)===x.to&&styles.chipActive]}><Text style={[styles.chipText,(to||owing[0].to)===x.to&&{color:'#fff'}]}>{names(x.to)} · {money(x.amount)}</Text></Pressable>)}</View>
+    <View style={styles.chips}>{(['bank','cash'] as const).map(v=><Pressable key={v} onPress={()=>setMethod(v)} style={[styles.chip,method===v&&styles.chipActive]}><Text style={[styles.chipText,method===v&&{color:'#fff'}]}>{v==='bank'?'Chuyển khoản':'Tiền mặt'}</Text></Pressable>)}</View>
+    {method==='bank'&&(qrUrl?<Image source={{uri:qrUrl}} style={styles.qr}/>:<Text style={styles.hint}>Người nhận chưa có QR ngân hàng. Không tự tạo QR.</Text>)}
+    {formInput('Số tiền thanh toán (VNĐ)',pay,setPay,{keyboardType:'numeric',placeholder:String(chosen?.amount||0)})}
+    <Button disabled={busy} onPress={()=>void run(async()=>{if(!chosen)throw Error('Không có khoản phải trả.');
+       const amount=pay.trim()?Number(pay.replace(/[.,\s]/g,'')):chosen.amount;
+       await reportPayment(client,groupId,chosen.to,amount,method);setPay('');await refreshLedger(groupId);
+     },'Đã báo trả. Chỉ khi người nhận xác thực, số dư mới giảm.')}>Báo đã trả</Button>
+   </>:<Text style={styles.hint}>Bạn không có khoản cần trả trong nhóm này.</Text>}</Card>
+   {heading('Xác nhận tiền đã nhận')}
+   {payments.filter(p=>p.receiver_id===userId&&p.status==='pending').map(p=><Card key={p.id}>
+    <Row label={names(p.sender_id)+' báo đã trả'} value={money(Number(p.amount_vnd))}/>
+    {formInput('Số tiền thực nhận',received[p.id]??String(p.amount_vnd),s=>setReceived(old=>({...old,[p.id]:s})),{keyboardType:'numeric'})}
+    <View style={styles.two}><Button onPress={()=>void run(async()=>{await decideCloudPayment(client,p.id,Number(received[p.id]??p.amount_vnd));await refreshLedger(groupId);},'Đã cập nhật công nợ.')}>Xác nhận</Button><Button danger onPress={()=>void run(async()=>{await decideCloudPayment(client,p.id,0);await refreshLedger(groupId);},'Đã từ chối giao dịch.')}>Từ chối</Button></View>
+   </Card>)}
+   {payments.filter(p=>p.sender_id===userId&&p.status==='pending').map(p=><Card key={p.id}><Text style={styles.hint}>⏳ Chờ {names(p.receiver_id)} xác nhận {money(Number(p.amount_vnd))}</Text></Card>)}
+   {heading('Lịch sử thanh toán')}
+   {payments.slice(0,30).map(p=><Card key={p.id}><Row label={names(p.sender_id)+' → '+names(p.receiver_id)} value={money(Number(p.confirmed_vnd))}/><Text style={styles.hint}>{p.method==='bank'?'Chuyển khoản':'Tiền mặt'} · {p.status==='pending'?'Chờ xác nhận':p.status==='confirmed'?'Đã nhận':'Từ chối'}</Text></Card>)}
   </>;
- };
- const items:[Tab,string][]=[['home','🏠 Trang chủ'],['bills','🧾 Bill'],['new','＋ Thêm'],['debt','💰 Công nợ'],['group','👥 Nhóm']];
- return <View style={[styles.screen,{paddingTop:Platform.OS==='android'?(StatusBar.currentHeight||25):48}]}>
-  <View style={styles.header}><View><Text style={styles.brand}>🛒 Sổ Chợ Chung</Text><Text style={styles.muted}>Bản kiểm thử 0.1 · {actor} · {state.name}</Text></View><Pressable accessibilityRole="button" onPress={()=>setTab('profile')} style={styles.avatar}><Text style={{fontWeight:'800',color:GREEN}}>{actor.slice(0,1)}</Text></Pressable></View>
+ }
+ const nav:[Tab,string][]=[['home','⌂ Tổng quan'],['bills','▤ Bill'],['new','＋ Thêm'],['debt','⇄ Nợ'],['friends','♧ Nhóm']];
+ return <View style={[styles.screen,{paddingTop:Platform.OS==='android'?(StatusBar.currentHeight||25):40}]}>
+  <View style={styles.header}><View style={{flex:1}}><Text style={styles.brand}>🛒 Sổ Chợ Chung</Text><Text style={styles.hint}>{profile?.display_name||email||'Thành viên'} · {active?.name||'Chưa có nhóm'}</Text></View>
+   <Pressable style={styles.avatar} accessibilityLabel="Trang cá nhân" onPress={()=>setTab('profile')}><Text style={{color:GREEN,fontWeight:'800'}}>{(profile?.display_name||'T').charAt(0)}</Text></Pressable>
+  </View>
+  {groups.length>1&&<View style={styles.groupStrip}><ScrollView horizontal contentContainerStyle={styles.chips}>{groupTitle()}</ScrollView></View>}
   <KeyboardAvoidingView style={{flex:1}} behavior={Platform.OS==='ios'?'padding':undefined}>
-   <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.scroll,{maxWidth:Math.min(width-24,720)}]}>
+   <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.scroll,{maxWidth:Math.min(width-24,700)}]}>
     {content()}
    </ScrollView>
   </KeyboardAvoidingView>
-  <View style={styles.nav}>{items.map(([t,label])=><Pressable key={t} onPress={()=>setTab(t)} accessibilityRole="tab" accessibilityState={{selected:t===tab}} style={[styles.navItem,tab===t&&styles.navActive]}><Text style={[styles.navLabel,{color:tab===t?GREEN:MUTED}]}>{label}</Text></Pressable>)}</View>
+  <View style={styles.bottom}>{nav.map(([id,label])=><Pressable accessibilityRole="tab" accessibilityState={{selected:id===tab}} key={id} onPress={()=>id==='new'?newBill():setTab(id)} style={[styles.navItem,id===tab&&styles.navActive]}><Text style={[styles.navText,id===tab&&{color:GREEN}]}>{label}</Text></Pressable>)}</View>
  </View>;
 }
-export default function App(){
- return <MobileAuthGate>{account=><DemoApp key={account.userId} accountId={account.userId} accountEmail={account.email} configured={account.configured} signOut={account.signOut}/>}</MobileAuthGate>;
-}
+export default function App(){return <MobileAuthGate>{account=><LiveApp key={account.userId} identity={account}/>}</MobileAuthGate>;}
 const styles=StyleSheet.create({
- screen:{flex:1,backgroundColor:BG},header:{backgroundColor:'#fff',paddingHorizontal:16,paddingVertical:12,flexDirection:'row',justifyContent:'space-between',alignItems:'center',borderBottomWidth:1,borderColor:'#e5ece7'},brand:{fontWeight:'900',fontSize:19,color:INK},muted:{color:MUTED,fontSize:12},tiny:{color:MUTED,fontSize:11,marginTop:5,lineHeight:17},avatar:{width:38,height:38,borderRadius:20,backgroundColor:'#e1f3e8',alignItems:'center',justifyContent:'center'},scroll:{width:'100%',alignSelf:'center',padding:14,paddingBottom:40},card:{backgroundColor:'#fff',borderRadius:16,borderWidth:1,borderColor:'#e3ebe5',padding:14,marginBottom:10},hero:{backgroundColor:GREEN,padding:18,borderRadius:18,marginBottom:12},heroTag:{color:'#d0ecdf',fontSize:12},heroMoney:{fontSize:29,fontWeight:'900',color:'#fff',marginVertical:11},heroGrid:{flexDirection:'row',justifyContent:'space-between'},heroMini:{fontWeight:'800',fontSize:16,color:'#fff',marginTop:4},heading:{fontWeight:'800',fontSize:16,color:INK,marginVertical:13},cardTitle:{fontWeight:'800',fontSize:20,color:INK},label:{color:INK,fontWeight:'700',fontSize:13,marginTop:12,marginBottom:6},input:{backgroundColor:'#fff',borderColor:'#d7e3dc',borderWidth:1,borderRadius:11,padding:12,color:INK,fontSize:14,minHeight:46},line:{flexDirection:'row',justifyContent:'space-between',alignItems:'center',paddingVertical:7,gap:7},bold:{color:INK,fontWeight:'800',fontSize:13},action:{backgroundColor:GREEN,borderRadius:12,padding:13,marginTop:8,alignItems:'center',justifyContent:'center',minHeight:46},secondary:{backgroundColor:'#e3f2e9'},actionText:{color:'#fff',fontWeight:'800',fontSize:13,textAlign:'center'},two:{flexDirection:'row',gap:9,marginBottom:8},chips:{flexDirection:'row',flexWrap:'wrap',gap:6,marginVertical:9},chip:{backgroundColor:'#e6eee7',paddingHorizontal:11,paddingVertical:9,borderRadius:20,minHeight:38},chipText:{fontWeight:'700',color:GREEN,fontSize:12},notice:{fontSize:12,color:'#667a6c',backgroundColor:'#ecf3ed',padding:11,borderRadius:9,marginVertical:10,lineHeight:18},choice:{borderRadius:11,padding:14,minHeight:45,backgroundColor:'#fff',borderColor:'#e0ebe1',borderWidth:1,marginBottom:7},receipt:{width:145,height:140,borderRadius:8,marginVertical:8,alignSelf:'center',resizeMode:'contain'},qr:{width:235,height:235,alignSelf:'center',resizeMode:'contain',marginVertical:14},nav:{flexDirection:'row',backgroundColor:'#fff',paddingBottom:Platform.OS==='ios'?20:9,paddingTop:8,borderTopWidth:1,borderColor:'#e2e9e4'},navItem:{flex:1,alignItems:'center',justifyContent:'center',minHeight:45},navActive:{backgroundColor:'#ecf6ef',borderRadius:10},navLabel:{fontWeight:'700',fontSize:11,textAlign:'center'}
+ screen:{flex:1,backgroundColor:BG},
+ header:{backgroundColor:'#fff',paddingHorizontal:16,paddingVertical:11,flexDirection:'row',justifyContent:'space-between',alignItems:'center',borderBottomColor:'#e3ebe5',borderBottomWidth:1},
+ brand:{fontWeight:'900',fontSize:19,color:INK},
+ avatar:{height:42,width:42,borderRadius:22,backgroundColor:'#e5f4e9',alignItems:'center',justifyContent:'center'},
+ scroll:{width:'100%',alignSelf:'center',padding:14,paddingBottom:44},
+ center:{padding:40,alignItems:'center',gap:12},
+ heading:{fontSize:16,fontWeight:'800',color:INK,marginTop:16,marginBottom:11},
+ hint:{fontSize:12,color:MUTED,lineHeight:19,marginTop:6},
+ strong:{color:INK,fontSize:13,fontWeight:'700'},
+ card:{backgroundColor:'#fff',borderWidth:1,borderColor:'#dfe9e2',borderRadius:15,padding:14,marginBottom:10},
+ row:{minHeight:39,paddingVertical:8,borderBottomWidth:1,borderColor:'#e7eee8',flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:8},
+ rowLabel:{color:'#496151',fontSize:13,flex:1},
+ rowValue:{fontSize:13,fontWeight:'800',color:INK,textAlign:'right'},
+ hero:{padding:18,backgroundColor:GREEN,borderRadius:18,marginBottom:14},
+ heroNote:{fontSize:12,color:'#d3ecdf'},
+ heroMoney:{fontSize:27,fontWeight:'900',color:'#fff',marginVertical:13},
+ two:{flexDirection:'row',gap:9,marginTop:8,alignItems:'stretch'},
+ button:{backgroundColor:GREEN,borderRadius:11,paddingHorizontal:12,paddingVertical:12,minHeight:46,alignItems:'center',justifyContent:'center',flexShrink:1,flexGrow:1,marginVertical:3},
+ secondary:{backgroundColor:'#e8f3eb'},
+ danger:{backgroundColor:'#ffefeb'},
+ buttonText:{color:'#fff',fontWeight:'800',fontSize:12,textAlign:'center'},
+ label:{color:INK,fontWeight:'700',fontSize:13,marginTop:13,marginBottom:7},
+ input:{backgroundColor:'#fff',borderWidth:1,borderColor:'#d1e1d5',borderRadius:10,minHeight:46,fontSize:15,color:INK,paddingHorizontal:12,paddingVertical:10},
+ choice:{borderWidth:1,borderColor:'#dce9df',borderRadius:12,backgroundColor:'#f8fbf8',minHeight:45,justifyContent:'center',paddingHorizontal:13,paddingVertical:9,marginBottom:7},
+ chips:{flexDirection:'row',gap:6,flexWrap:'wrap',marginVertical:8},
+ chip:{borderRadius:20,backgroundColor:'#e6f1e9',paddingVertical:9,paddingHorizontal:12,minHeight:39,justifyContent:'center'},
+ chipActive:{backgroundColor:GREEN},
+ chipText:{color:GREEN,fontSize:12,fontWeight:'800'},
+ qr:{width:230,height:230,resizeMode:'contain',alignSelf:'center',marginVertical:12},
+ groupStrip:{backgroundColor:'#fff',paddingHorizontal:8},
+ bottom:{flexDirection:'row',backgroundColor:'#fff',borderTopWidth:1,borderColor:'#e5ece6',paddingTop:7,paddingBottom:Platform.OS==='ios'?21:8},
+ navItem:{flex:1,alignItems:'center',justifyContent:'center',minHeight:48},
+ navActive:{backgroundColor:'#e9f5ec',borderRadius:10},
+ navText:{fontSize:11,fontWeight:'700',color:MUTED,textAlign:'center'}
 });
