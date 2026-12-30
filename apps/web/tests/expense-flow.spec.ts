@@ -3,8 +3,17 @@ import { test, expect } from '@playwright/test';
 // The page renders server HTML first; wait until React has restored persisted demo data
 // and attached the button handlers before performing user actions.
 async function ready(page: import('@playwright/test').Page) {
+  page.on('pageerror',error=>console.log('BROWSER PAGE ERROR:',error.message,error.stack?.slice(0,1400)));
+  page.on('console',message=>{if(message.type()==='error')console.log('BROWSER CONSOLE ERROR:',message.text().slice(0,1200));});
+  page.on('response',response=>{if(response.status()>=400)console.log('HTTP ERROR',response.status(),response.url());});
   await page.goto('/');
-  await expect(page.locator('main[data-ready="true"]')).toBeVisible();
+  try {
+    await expect(page.locator('main[data-ready="true"]')).toBeVisible({timeout:15000});
+  } catch(error) {
+    console.log('HYDRATION DIAGNOSTIC:',page.url(),(await page.locator('body').innerText()).slice(0,600));
+    console.log('READY ATTR:',await page.locator('main').first().getAttribute('data-ready'));
+    throw error;
+  }
 }
 const navigation=(page:import('@playwright/test').Page,name:string)=>
   page.locator('button:visible').filter({hasText:name}).first();
