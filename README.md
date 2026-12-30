@@ -22,9 +22,19 @@ Source code: Next.js 16 + Expo React Native + TypeScript + Supabase PostgreSQL/A
 8. GitHub Settings → Secrets and variables → Actions → **Variables** tạo:
    - `SUPABASE_URL` = URL project thật
    - `SUPABASE_PUBLISHABLE_KEY` = Publishable Key project thật
-   Workflow `Android APK Preview` chỉ build và upload APK khi hai biến được cung cấp.
+   Workflow `Android Release APK` được chạy **thủ công sau khi AutoTest xanh** và chỉ upload APK khi hai biến được cung cấp cùng bộ khóa ký ổn định.
 
 *Không đưa mật khẩu, database URL, SMTP credentials, service_role key hay tệp .env thật lên GitHub public.* Chỉ publishable key được phép xuất hiện trong client; RLS chịu trách nhiệm kiểm soát dữ liệu.
+
+
+## Ký APK để các bản cập nhật cài đè được lên nhau
+GitHub Actions Secrets bắt buộc cho phát hành Android:
+- `ANDROID_KEYSTORE_BASE64`: bản mã Base64 của keystore .jks **do chủ sở hữu giữ kín**
+- `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`: thông tin mật của chính keystore đó
+
+Tạo keystore một lần duy nhất trên máy bảo mật bằng `keytool -genkeypair -keystore sochochung-release.jks -alias sochochung -keyalg RSA -keysize 3072 -validity 10000`. Mã hóa Base64 file keystore để điền vào GitHub Secrets (không gửi file/chuỗi mật vào chat, không commit lên GitHub). Sao lưu .jks và mật khẩu ở nơi riêng an toàn. Nếu mất khóa sẽ không cập nhật cài đè được trên bản đã ký bằng khóa cũ. Khi phát hành bản mới, tăng `android.versionCode` trong `apps/mobile/app.json` rồi build lại với **cùng** signing key.
+
+Gói ứng dụng thật dùng `vn.sochochung.app`, tách biệt `vn.sochochung.preview` của bản demo cũ.
 
 ## Chạy tại máy
 Yêu cầu Node.js 22+ và mạng Internet để truy cập Supabase.
@@ -55,7 +65,7 @@ Web: http://localhost:3000. Mobile: Expo Go phù hợp SDK 58 để chạy thử
 - `Quality checks`: TypeScript Web/App + Next.js build.
 - `PostgreSQL RLS Integration`: chạy migration trong PostgreSQL 16 và kiểm tra xác thực quyền nhóm, lời mời, bill, thanh toán đang chờ, trả một phần, chống xác nhận trùng, khóa kỳ.
 - `Responsive E2E`: Playwright Chrome trên 320px, 390px, 768px, 1440px, kiểm tra form đăng nhập/đăng ký và **không lọt vào màn hình tài chính khi máy chủ chưa được cấu hình**.
-- `Android APK Preview`: chỉ build APK ký để cài khi biến SUPABASE_URL/SUPABASE_PUBLISHABLE_KEY đã có và quy trình kiểm thử đạt.
+- `Android Release APK`: nhấn Run workflow khi đã cấu hình URL/key Supabase, cơ sở dữ liệu thật, máy chủ email/SMS và bộ signing key ổn định; CI chạy thêm unit/type/build trước khi biên dịch APK. Không tự tạo khóa ký mới theo từng lần build.
 
 ## Giới hạn còn lại trước khi phát hành chính thức
 Phải có Supabase project và domain Web thật để kiểm thử **E2E hai tài khoản trên hai thiết bị**, xác minh email/SMS, quét OCR ảnh hóa đơn; kiểm tra chính sách dữ liệu và chạy kiểm thử hiệu năng với nhiều nhóm. Kiểm thử SQL/local runner chưa thể thay thế kiểm thử trên Supabase đã deploy. Bản chưa cấu hình backend không phải bản phát hành thật.
