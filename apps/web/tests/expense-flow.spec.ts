@@ -54,3 +54,16 @@ test('thành viên khác không thể bấm sửa hoặc xóa bill đã lưu',as
   await expect(page.getByText('Chỉ trưởng nhóm được sửa hoặc xóa bill đã lưu.')).toBeVisible();
   await expect(page.getByRole('button',{name:'Sửa bill'})).toHaveCount(0);
 });
+
+test('màn hình đăng nhập và đăng ký hiển thị trên Web demo, không tạo tài khoản giả',async ({page})=>{
+  await ready(page);
+  await page.getByRole('button',{name:'Đăng ký / Đăng nhập'}).click();
+  await expect(page.getByRole('heading',{name:'Đăng nhập'})).toBeVisible();
+  await expect(page.getByText('Chưa kết nối máy chủ tài khoản.')).toBeVisible();
+  await page.getByRole('button',{name:'Đăng ký',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Tạo tài khoản'})).toBeVisible();
+  await expect(page.getByLabel('Xác nhận mật khẩu')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Tạo tài khoản'})).toBeDisabled();
+  await page.getByRole('button',{name:'Vào bản demo không cần tài khoản'}).click();
+  await expect(page.getByRole('heading',{name:'Trang chủ'})).toBeVisible();
+});
