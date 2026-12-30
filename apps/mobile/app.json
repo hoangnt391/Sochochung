@@ -22,6 +22,12 @@
         {
           "photosPermission": "Cho phép Sổ Chợ Chung chọn ảnh hóa đơn hoặc mã QR ngân hàng."
         }
+      ],
+      [
+        "expo-secure-store",
+        {
+          "configureAndroidBackup": true
+        }
       ]
     ],
     "extra": {
