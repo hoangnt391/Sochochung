@@ -12,7 +12,7 @@ const AuthContext=createContext<AuthIdentity>({
 });
 export const useAuthIdentity=()=>useContext(AuthContext);
 
-function AuthForm({configured,onPreview,recovery}: {configured:boolean;onPreview?:()=>void;recovery:boolean}){
+function AuthForm({configured,onPreview,recovery,onRecoveryComplete}: {configured:boolean;onPreview?:()=>void;recovery:boolean;onRecoveryComplete?:()=>void}){
  const [screen,setScreen]=useState<Screen>(recovery?'change':'login');
  const [email,setEmail]=useState('');
  const [password,setPassword]=useState('');
@@ -91,7 +91,7 @@ function AuthForm({configured,onPreview,recovery}: {configured:boolean;onPreview
      const {error}=await authClient.auth.updateUser({password});
      if(error)throw error;
      setNotice('Mật khẩu đã thay đổi. Tài khoản hiện được đăng nhập.');
-     setPassword('');setConfirm('');
+     setPassword('');setConfirm('');onRecoveryComplete?.();
      break;
     }
    }
@@ -169,8 +169,11 @@ export function AuthGate({children}:{children:ReactNode}){
   openLogin:()=>{if(!isAuthConfigured)setPreviewAuth(true);}
  }),[session]);
  if(!loaded)return <div className="authPage"><div role="status" className="authCard">Đang kiểm tra phiên đăng nhập...</div></div>;
- if((isAuthConfigured&&(!session||recovery))||previewAuth){
-  return <AuthForm configured={isAuthConfigured} recovery={recovery} onPreview={!isAuthConfigured?()=>setPreviewAuth(false):undefined}/>;
+ if(!isAuthConfigured){
+   return <AuthForm configured={false} recovery={false}/>;
+ }
+ if(!session||recovery){
+   return <AuthForm configured recovery={recovery} onRecoveryComplete={()=>setRecovery(false)}/>;
  }
  return <AuthContext.Provider value={identity}><div key={identity.userId}>{children}</div></AuthContext.Provider>;
 }
