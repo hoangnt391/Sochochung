@@ -145,7 +145,7 @@ export async function decideCloudPayment(client:SupabaseClient,id:string,receive
 export async function uploadBankQr(client:SupabaseClient,me:Uid,blob:ArrayBuffer,fileExt='png',bankName='',holderName=''){
  const safeExt=['png','jpg','jpeg','webp'].includes(fileExt)?fileExt:'png';
  if(blob.byteLength>4_000_000)throw new Error('Ảnh QR cần nhỏ hơn 4 MB.');
- const path=me+'/'+crypto.randomUUID()+'.'+safeExt;
+ const path=me+'/'+String(Date.now())+'-'+Math.random().toString(36).slice(2,14)+'.'+safeExt;
  const {error}=await client.storage.from('bank-qr').upload(path,blob,{contentType:'image/'+(safeExt==='jpg'?'jpeg':safeExt),upsert:false});
  if(error)throw new Error(error.message);
  const {error:saveError}=await client.from('bank_qrs').upsert({user_id:me,bank_name:bankName,holder_name:holderName,qr_path:path,updated_at:new Date().toISOString()});
@@ -163,7 +163,7 @@ export async function getBankQr(client:SupabaseClient,userId:Uid):Promise<{url:s
 export async function uploadReceipt(client:SupabaseClient,group:Uid,me:Uid,blob:ArrayBuffer,ext='jpg'){
  if(blob.byteLength>8_000_000)throw new Error('Hóa đơn cần nhỏ hơn 8 MB.');
  const safe=['jpg','jpeg','png','webp'].includes(ext)?ext:'jpg';
- const path=group+'/'+me+'/'+crypto.randomUUID()+'.'+safe;
+ const path=group+'/'+me+'/'+String(Date.now())+'-'+Math.random().toString(36).slice(2,14)+'.'+safe;
  const {error}=await client.storage.from('receipts').upload(path,blob,{contentType:'image/'+(safe==='jpg'?'jpeg':safe),upsert:false});
  if(error)throw new Error(error.message);
  return path;
