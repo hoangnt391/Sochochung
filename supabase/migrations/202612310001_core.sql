@@ -258,11 +258,15 @@ declare b public.bills%rowtype;v_id uuid;v_total bigint:=0;v_i jsonb;v_name text
 begin
  if not public.is_member(p_group) then raise exception 'Không thuộc nhóm';end if;
  if p_date is null or p_date>current_date+1 or p_date<date '2000-01-01' then raise exception 'Ngày bill không hợp lệ';end if;
+ if exists(select 1 from public.group_period_closures
+   where group_id=p_group and month_start=date_trunc('month',p_date)::date)
+ then raise exception 'Tháng đã chốt không nhận bill mới';end if;
  if p_items is null or jsonb_typeof(p_items)<>'array' or jsonb_array_length(p_items) not between 1 and 100 then raise exception 'Cần 1-100 món';end if;
  v_count=coalesce(array_length(p_participants,1),0);
  if v_count<1 or v_count>100 or
     (select count(distinct x) from unnest(p_participants) x)<>v_count or
-    exists(select 1 from unnest(p_participants) x where not public.is_member(p_group,x))
+    exists(select 1 from unnest(p_participants) x where not exists
+      (select 1 from public.group_members gm where gm.group_id=p_group and gm.user_id=x))
  then raise exception 'Người chia tiền không hợp lệ';end if;
  if p_receipt is not null and left(p_receipt,length(p_group::text||'/'||auth.uid()::text||'/'))<>(p_group::text||'/'||auth.uid()::text||'/')
  then raise exception 'Ảnh hóa đơn không thuộc người gửi';end if;
