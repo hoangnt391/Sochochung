@@ -12,7 +12,8 @@
   "dependencies": {
     "next": "^16.1.0",
     "react": "19.3.0",
-    "react-dom": "19.3.0"
+    "react-dom": "19.3.0",
+    "@supabase/supabase-js": "^2.95.0"
   },
   "devDependencies": {
     "typescript": "~5.9.3",
