@@ -1,0 +1,31 @@
+{
+  "expo": {
+    "name": "Sổ Chợ Chung",
+    "slug": "sochochung",
+    "scheme": "sochochung",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "android": {
+      "package": "vn.sochochung.preview",
+      "versionCode": 1,
+      "permissions": [
+        "READ_MEDIA_IMAGES"
+      ]
+    },
+    "ios": {
+      "bundleIdentifier": "vn.sochochung.preview"
+    },
+    "plugins": [
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Cho phép Sổ Chợ Chung chọn ảnh hóa đơn hoặc mã QR ngân hàng."
+        }
+      ]
+    ],
+    "extra": {
+      "previewOnly": true
+    }
+  }
+}
