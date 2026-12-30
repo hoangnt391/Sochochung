@@ -120,10 +120,10 @@ export default function Home(){
   const ticker=window.setInterval(()=>{if(!document.hidden)void refreshLedger(groupId);},30000);
   return()=>{mounted=false;window.removeEventListener('online',onOnline);window.clearInterval(ticker);void client.removeChannel(ch);};
  },[client,groupId,refreshLedger]);
- useEffect(()=>{if(!payTo){setBankQr(null);return;}let mounted=true;
-  getBankQr(client,payTo).then(x=>{if(mounted)setBankQr(x);}).catch(()=>{if(mounted)setBankQr(null);});
+ useEffect(()=>{const receiver=payTo||due[0]?.to;if(!receiver){setBankQr(null);return;}let mounted=true;
+  getBankQr(client,receiver).then(x=>{if(mounted)setBankQr(x);}).catch(()=>{if(mounted)setBankQr(null);});
   return()=>{mounted=false;};
- },[client,payTo]);
+ },[client,payTo,groupId,balances]);
  const changeTab=(next:Tab)=>{setTab(next);messageBox('');};
  const clearBill=()=>{setEditId(null);setShop('');setDate(today());setNote('');setRaw('');setShareWith([]);setReceipt(null);changeTab('new');};
  const editBill=(b:CloudBill)=>{
