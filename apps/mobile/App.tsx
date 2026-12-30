@@ -2,11 +2,12 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Alert, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
+import {MobileAuthGate} from './Auth';
 import { billTotal, parseQuickEntry, type Bill } from '../../packages/core/src/index';
 import { createPayment, decidePayment, debtSuggestions, demoLedger, fromQuickText, insertBill, ledgerBalance, totalExpenses, type GroupLedger } from '../../packages/core/src/store';
 
 type Tab='home'|'bills'|'new'|'debt'|'group'|'profile';
-const STORAGE='sochochung.preview.v2';
+const STORAGE_PREFIX='sochochung.preview.v3';
 const GREEN='#16664c', BG='#f6f9f5', INK='#19352b', MUTED='#6e8275';
 const price=(n:number)=>Math.round(n).toLocaleString('vi-VN')+'đ';
 const today=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');};
@@ -20,7 +21,8 @@ function Label({children}:React.PropsWithChildren){return <Text style={styles.la
 function Chip({label,active,onPress}: {label:string,active:boolean,onPress:()=>void}) {
  return <Pressable onPress={onPress} style={[styles.chip,active&&{backgroundColor:GREEN}]}><Text style={[styles.chipText,active&&{color:'#fff'}]}>{label}</Text></Pressable>;
 }
-export default function App(){
+function DemoApp({accountId,accountEmail,configured,signOut}:{accountId:string;accountEmail:string|null;configured:boolean;signOut:()=>Promise<void>}){
+ const storageKey=STORAGE_PREFIX+'.'+accountId;
  const {width}=useWindowDimensions();
  const [tab,setTab]=useState<Tab>('home');
  const [actor,setActor]=useState('An');
@@ -39,8 +41,8 @@ export default function App(){
  const [method,setMethod]=useState<'bank'|'cash'>('bank');
  const [friendQuery,setFriendQuery]=useState('');
  const [received,setReceived]=useState<Record<string,string>>({});
- useEffect(()=>{(async()=>{try{const saved=await AsyncStorage.getItem(STORAGE);if(saved){const v=JSON.parse(saved);if(v.state?.members?.length&&Array.isArray(v.state.bills)&&Array.isArray(v.state.payments)){setState(v.state);}if(v.qr)setQr(v.qr);if(v.actor)setActor(v.actor);}}catch(e){console.warn('Không tải được dữ liệu demo',e);}finally{setReady(true);}})();},[]);
- useEffect(()=>{if(ready){AsyncStorage.setItem(STORAGE,JSON.stringify({state,qr,actor})).catch(e=>console.warn(e));}},[ready,state,qr,actor]);
+ useEffect(()=>{(async()=>{try{const saved=await AsyncStorage.getItem(storageKey);if(saved){const v=JSON.parse(saved);if(v.state?.members?.length&&Array.isArray(v.state.bills)&&Array.isArray(v.state.payments)){setState(v.state);}if(v.qr)setQr(v.qr);if(v.actor)setActor(v.actor);}}catch(e){console.warn('Không tải được dữ liệu demo',e);}finally{setReady(true);}})();},[]);
+ useEffect(()=>{if(ready){AsyncStorage.setItem(storageKey,JSON.stringify({state,qr,actor})).catch(e=>console.warn(e));}},[ready,state,qr,actor]);
  const balance=useMemo(()=>ledgerBalance(state),[state]);
  const transfers=useMemo(()=>debtSuggestions(state),[state]);
  const quick=useMemo(()=>parseQuickEntry(raw),[raw]);
@@ -144,6 +146,12 @@ export default function App(){
     <Text style={styles.notice}>Mời bạn, tạo nhiều nhóm và quản trị phân quyền sẽ đồng bộ sau khi cấu hình Supabase. Dữ liệu demo trong máy hiện là một nhóm cố định.</Text>
   </>;
   return <>
+    <Card>
+      <Text style={styles.cardTitle}>Tài khoản</Text>
+      <Text style={styles.notice}>{configured?'Email đã đăng nhập: '+(accountEmail||'Đã xác thực'):'Chế độ dùng thử không có đăng nhập thật.'}</Text>
+      {configured&&<Action label="Đăng xuất khỏi tài khoản" secondary onPress={()=>void signOut().catch(err)}/>}
+      <Text style={styles.tiny}>Đây chỉ là dữ liệu mẫu của tài khoản trên thiết bị. Dữ liệu bill CHƯA được đồng bộ về Supabase. Không nhập thông tin tài chính thật.</Text>
+    </Card>
     <Card>{row('Người đang xem',actor)}<Text style={styles.notice}>Chuyển tài khoản dưới đây chỉ để kiểm thử quyền và xác nhận tiền, không phải đăng nhập thật.</Text>
       <View style={styles.chips}>{state.members.map(m=><Chip key={m} label={m} active={actor===m} onPress={()=>{setActor(m);setChecked([]);}}/>)}</View>
     </Card>
@@ -162,6 +170,9 @@ export default function App(){
   </KeyboardAvoidingView>
   <View style={styles.nav}>{items.map(([t,label])=><Pressable key={t} onPress={()=>setTab(t)} accessibilityRole="tab" accessibilityState={{selected:t===tab}} style={[styles.navItem,tab===t&&styles.navActive]}><Text style={[styles.navLabel,{color:tab===t?GREEN:MUTED}]}>{label}</Text></Pressable>)}</View>
  </View>;
+}
+export default function App(){
+ return <MobileAuthGate>{account=><DemoApp key={account.userId} accountId={account.userId} accountEmail={account.email} configured={account.configured} signOut={account.signOut}/>}</MobileAuthGate>;
 }
 const styles=StyleSheet.create({
  screen:{flex:1,backgroundColor:BG},header:{backgroundColor:'#fff',paddingHorizontal:16,paddingVertical:12,flexDirection:'row',justifyContent:'space-between',alignItems:'center',borderBottomWidth:1,borderColor:'#e5ece7'},brand:{fontWeight:'900',fontSize:19,color:INK},muted:{color:MUTED,fontSize:12},tiny:{color:MUTED,fontSize:11,marginTop:5,lineHeight:17},avatar:{width:38,height:38,borderRadius:20,backgroundColor:'#e1f3e8',alignItems:'center',justifyContent:'center'},scroll:{width:'100%',alignSelf:'center',padding:14,paddingBottom:40},card:{backgroundColor:'#fff',borderRadius:16,borderWidth:1,borderColor:'#e3ebe5',padding:14,marginBottom:10},hero:{backgroundColor:GREEN,padding:18,borderRadius:18,marginBottom:12},heroTag:{color:'#d0ecdf',fontSize:12},heroMoney:{fontSize:29,fontWeight:'900',color:'#fff',marginVertical:11},heroGrid:{flexDirection:'row',justifyContent:'space-between'},heroMini:{fontWeight:'800',fontSize:16,color:'#fff',marginTop:4},heading:{fontWeight:'800',fontSize:16,color:INK,marginVertical:13},cardTitle:{fontWeight:'800',fontSize:20,color:INK},label:{color:INK,fontWeight:'700',fontSize:13,marginTop:12,marginBottom:6},input:{backgroundColor:'#fff',borderColor:'#d7e3dc',borderWidth:1,borderRadius:11,padding:12,color:INK,fontSize:14,minHeight:46},line:{flexDirection:'row',justifyContent:'space-between',alignItems:'center',paddingVertical:7,gap:7},bold:{color:INK,fontWeight:'800',fontSize:13},action:{backgroundColor:GREEN,borderRadius:12,padding:13,marginTop:8,alignItems:'center',justifyContent:'center',minHeight:46},secondary:{backgroundColor:'#e3f2e9'},actionText:{color:'#fff',fontWeight:'800',fontSize:13,textAlign:'center'},two:{flexDirection:'row',gap:9,marginBottom:8},chips:{flexDirection:'row',flexWrap:'wrap',gap:6,marginVertical:9},chip:{backgroundColor:'#e6eee7',paddingHorizontal:11,paddingVertical:9,borderRadius:20,minHeight:38},chipText:{fontWeight:'700',color:GREEN,fontSize:12},notice:{fontSize:12,color:'#667a6c',backgroundColor:'#ecf3ed',padding:11,borderRadius:9,marginVertical:10,lineHeight:18},choice:{borderRadius:11,padding:14,minHeight:45,backgroundColor:'#fff',borderColor:'#e0ebe1',borderWidth:1,marginBottom:7},receipt:{width:145,height:140,borderRadius:8,marginVertical:8,alignSelf:'center',resizeMode:'contain'},qr:{width:235,height:235,alignSelf:'center',resizeMode:'contain',marginVertical:14},nav:{flexDirection:'row',backgroundColor:'#fff',paddingBottom:Platform.OS==='ios'?20:9,paddingTop:8,borderTopWidth:1,borderColor:'#e2e9e4'},navItem:{flex:1,alignItems:'center',justifyContent:'center',minHeight:45},navActive:{backgroundColor:'#ecf6ef',borderRadius:10},navLabel:{fontWeight:'700',fontSize:11,textAlign:'center'}
