@@ -46,6 +46,7 @@ export default function Home(){
  const [filter,setFilter]=useState<'all'|'day'|'month'>('all');
  const [payTo,setPayTo]=useState('');
  const [payMoney,setPayMoney]=useState('');
+ const [paymentProof,setPaymentProof]=useState<File|null>(null);
  const [paymentMode,setPaymentMode]=useState<'bank'|'cash'>('bank');
  const [confirmation,setConfirmation]=useState<Record<string,string>>({});
  const [bankQr,setBankQr]=useState<{url:string;bankName:string;holderName:string}|null>(null);
@@ -224,12 +225,14 @@ export default function Home(){
         <button className="primary full" disabled={busy} onClick={()=>void run(async()=>{
          if(!openPayment)throw Error('Không có khoản nợ.');
          const money=payMoney.trim()?Number(payMoney.replace(/[.,\s]/g,'')):openPayment.amount;
-         await reportPayment(client,groupId,openPayment.to,money,paymentMode);
-         setPayMoney('');await refreshLedger(groupId);
+         const proof=paymentProof?await uploadReceipt(client,groupId,userId,await paymentProof.arrayBuffer(),paymentProof.name.split('.').pop()):null;
+         await reportPayment(client,groupId,openPayment.to,money,paymentMode,proof);
+         setPayMoney('');setPaymentProof(null);await refreshLedger(groupId);
         },'Đã gửi thông báo. Chỉ khi bên nhận xác thực thì công nợ mới giảm.')}>Báo đã trả tiền</button></>:<p className="hint">Hiện bạn không còn khoản phải trả.</p>}</div>
        <h2>Chờ bạn xác nhận tiền đã nhận</h2>
        {payments.filter(p=>p.receiver_id===userId&&p.status==='pending').map(p=><div className="panel" key={p.id}>
         {rows('Từ '+memberName(p.sender_id),format(Number(p.amount_vnd)))}
+        {p.proof_path&&<button className="soft" onClick={()=>void run(async()=>{window.open(await getReceiptUrl(client,p.proof_path!), '_blank','noopener,noreferrer');})}>Xem chứng từ chuyển khoản</button>}
         <label>Thực nhận (có thể trả một phần)<input type="number" min={0} max={Number(p.amount_vnd)} value={confirmation[p.id]??String(p.amount_vnd)} onChange={e=>setConfirmation(prev=>({...prev,[p.id]:e.target.value}))}/></label>
         <div className="actions"><button className="primary" onClick={()=>confirmPayment(p.id,Number(confirmation[p.id]??p.amount_vnd))}>Đã nhận</button><button className="danger" onClick={()=>confirmPayment(p.id,0)}>Từ chối</button></div></div>)}
        {payments.filter(p=>p.sender_id===userId&&p.status==='pending').map(p=><p className="hint" key={p.id}>⏳ Chờ {memberName(p.receiver_id)} xác nhận {format(Number(p.amount_vnd))}</p>)}</section></div>
