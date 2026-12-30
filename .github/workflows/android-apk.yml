@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build-apk:
-    name: Compile installable Android APK
+    name: Compile signed Android APK for testing
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -31,23 +31,50 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
-      - name: Install dependencies
+      # GitHub's ubuntu-latest already has Android SDK. The old setup-android
+      # action fails on the obsolete SDK package "tools", before building.
+      - name: Detect Android SDK
+        run: |
+          test -d "${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "SDK at ${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          ls "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools"
+      - name: Install JavaScript dependencies
         run: npm install --no-audit --no-fund
-      - name: Check shared rules
+      - name: Check bill and debt logic
         run: npm test
-      - name: Generate Android project
+      - name: Generate Android native project
         working-directory: apps/mobile
         run: npx expo prebuild --platform android --non-interactive --no-install
-      - name: Compile Android release-mode APK (test signing only)
+      - name: Compile standalone release APK
         working-directory: apps/mobile/android
         run: |
           chmod +x gradlew
           ./gradlew :app:assembleRelease --no-daemon --stacktrace
-      - name: Upload APK for device testing
+      - name: Sign and verify test APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          RELEASE_DIR="apps/mobile/android/app/build/outputs/apk/release"
+          SOURCE_APK="$(find "$RELEASE_DIR" -maxdepth 1 -name '*release*.apk' ! -name '*preview*' -print -quit)"
+          if [ -z "$SOURCE_APK" ]; then
+            echo "Build produced no release APK"
+            exit 1
+          fi
+          KEYSTORE="$RUNNER_TEMP/sochochung-preview.jks"
+          keytool -genkeypair -v -keystore "$KEYSTORE" -storepass android -keypass android -alias preview \
+            -keyalg RSA -keysize 2048 -validity 1825 -dname "CN=So Cho Chung Preview, O=Testing, C=VN"
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          LATEST_BUILD_TOOLS="$(ls "$SDK/build-tools" | sort -V | tail -1)"
+          SIGNER="$SDK/build-tools/$LATEST_BUILD_TOOLS/apksigner"
+          TARGET="$RELEASE_DIR/sochochung-preview.apk"
+          "$SIGNER" sign --ks "$KEYSTORE" --ks-key-alias preview --ks-pass pass:android --key-pass pass:android \
+            --out "$TARGET" "$SOURCE_APK"
+          "$SIGNER" verify --verbose "$TARGET"
+          test -s "$TARGET"
+      - name: Upload APK for direct installation
         uses: actions/upload-artifact@v4
         with:
           name: sochochung-android-preview-${{ github.sha }}
-          path: apps/mobile/android/app/build/outputs/apk/release/*.apk
+          path: apps/mobile/android/app/build/outputs/apk/release/sochochung-preview.apk
           if-no-files-found: error
           retention-days: 14
