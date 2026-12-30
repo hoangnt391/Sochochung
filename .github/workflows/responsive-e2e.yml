@@ -22,6 +22,8 @@ jobs:
       - name: Install Chromium test browser
         run: npx playwright install --with-deps chromium
         working-directory: apps/web
+      - name: Build production Web for browser tests
+        run: npm run build:web
       - name: Responsive and critical user-flow tests
         run: npm run test:e2e --workspace sochochung-web
         env:
