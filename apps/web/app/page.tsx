@@ -97,7 +97,6 @@ export default function Home(){
    if(!active)return;setProfile(p);setName(p.display_name);setDiscoverable(p.discoverable);
    setGroups(g);setFriends(f);setFriendRequests(r);setGroupInvites(inv);setGroupId(g[0]?.id||'');
    const {data:authUser}=await client.auth.getUser();
-   const {data:authUser}=await client.auth.getUser();
    if(active&&authUser.user){
      setContactPhone(authUser.user.phone||'');
      setPhoneVerified(Boolean(authUser.user.phone_confirmed_at));
