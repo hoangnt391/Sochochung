@@ -61,6 +61,7 @@ function LiveApp({identity}:{identity:Identity}){
  const [selected,setSelected]=useState<string|null>(null);
  const [to,setTo]=useState('');
  const [pay,setPay]=useState('');
+ const [proof,setProof]=useState<{uri:string;name:string}|null>(null);
  const [method,setMethod]=useState<'bank'|'cash'>('bank');
  const [received,setReceived]=useState<Record<string,string>>({});
  const [qrUrl,setQrUrl]=useState('');
@@ -140,13 +141,13 @@ function LiveApp({identity}:{identity:Identity}){
   setEditId(b.id);setRaw(b.bill_items.map(i=>i.name+' '+i.unit_price_vnd+'đ').join('\n'));
   setShop(b.shop);setNote(b.note);setDate(b.purchased_at);setParticipants(b.bill_shares.map(s=>s.user_id));setTab('new');
  }
- async function pick(type:'qr'|'receipt'){
+ async function pick(type:'qr'|'receipt'|'proof'){
   try{
    const result=await ImagePicker.launchImageLibraryAsync({mediaTypes:['images'],quality:.8,allowsEditing:false});
    if(result.canceled||!result.assets.length)return;
    const image=result.assets[0];
    const payload={uri:image.uri,name:image.fileName||('photo-'+Date.now()+'.jpg')};
-   if(type==='qr')setQrFile(payload);else setReceipt(payload);
+   if(type==='qr')setQrFile(payload);else if(type==='proof')setProof(payload);else setReceipt(payload);
   }catch(e){notify(e instanceof Error?e.message:'Không thể mở thư viện ảnh.');}
  }
  const formInput=(label:string,value:string,change:(value:string)=>void,opts?:{placeholder?:string;multiline?:boolean;keyboardType?:'numeric'|'email-address'|'default'})=><>
@@ -277,15 +278,19 @@ function LiveApp({identity}:{identity:Identity}){
     <Label>Chọn người nhận tiền</Label><View style={styles.chips}>{owing.map(x=><Pressable key={x.to} onPress={()=>setTo(x.to)} style={[styles.chip,(to||owing[0].to)===x.to&&styles.chipActive]}><Text style={[styles.chipText,(to||owing[0].to)===x.to&&{color:'#fff'}]}>{names(x.to)} · {money(x.amount)}</Text></Pressable>)}</View>
     <View style={styles.chips}>{(['bank','cash'] as const).map(v=><Pressable key={v} onPress={()=>setMethod(v)} style={[styles.chip,method===v&&styles.chipActive]}><Text style={[styles.chipText,method===v&&{color:'#fff'}]}>{v==='bank'?'Chuyển khoản':'Tiền mặt'}</Text></Pressable>)}</View>
     {method==='bank'&&(qrUrl?<Image source={{uri:qrUrl}} style={styles.qr}/>:<Text style={styles.hint}>Người nhận chưa có QR ngân hàng. Không tự tạo QR.</Text>)}
+    <Button secondary onPress={()=>void pick('proof')}>🖼️ Chọn ảnh chứng từ (tùy chọn)</Button>
+    {proof&&<Text style={styles.hint}>Chứng từ: {proof.name}</Text>}
     {formInput('Số tiền thanh toán (VNĐ)',pay,setPay,{keyboardType:'numeric',placeholder:String(chosen?.amount||0)})}
     <Button disabled={busy} onPress={()=>void run(async()=>{if(!chosen)throw Error('Không có khoản phải trả.');
        const amount=pay.trim()?Number(pay.replace(/[.,\s]/g,'')):chosen.amount;
-       await reportPayment(client,groupId,chosen.to,amount,method);setPay('');await refreshLedger(groupId);
+       const proofPath=proof?await uploadReceipt(client,groupId,userId,await new File(proof.uri).arrayBuffer(),proof.name.split('.').pop()):null;
+       await reportPayment(client,groupId,chosen.to,amount,method,proofPath);setPay('');setProof(null);await refreshLedger(groupId);
      },'Đã báo trả. Chỉ khi người nhận xác thực, số dư mới giảm.')}>Báo đã trả</Button>
    </>:<Text style={styles.hint}>Bạn không có khoản cần trả trong nhóm này.</Text>}</Card>
    {heading('Xác nhận tiền đã nhận')}
    {payments.filter(p=>p.receiver_id===userId&&p.status==='pending').map(p=><Card key={p.id}>
     <Row label={names(p.sender_id)+' báo đã trả'} value={money(Number(p.amount_vnd))}/>
+    {p.proof_path&&<Button secondary onPress={()=>void run(async()=>{await Linking.openURL(await getReceiptUrl(client,p.proof_path!));})}>Xem ảnh chứng từ</Button>}
     {formInput('Số tiền thực nhận',received[p.id]??String(p.amount_vnd),s=>setReceived(old=>({...old,[p.id]:s})),{keyboardType:'numeric'})}
     <View style={styles.two}><Button onPress={()=>void run(async()=>{await decideCloudPayment(client,p.id,Number(received[p.id]??p.amount_vnd));await refreshLedger(groupId);},'Đã cập nhật công nợ.')}>Xác nhận</Button><Button danger onPress={()=>void run(async()=>{await decideCloudPayment(client,p.id,0);await refreshLedger(groupId);},'Đã từ chối giao dịch.')}>Từ chối</Button></View>
    </Card>)}
