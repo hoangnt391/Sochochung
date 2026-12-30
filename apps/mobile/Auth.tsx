@@ -81,7 +81,7 @@ function AuthForm({allowPreview,onPreview}:{allowPreview:boolean,onPreview:()=>v
    <Text style={styles.brand}>🛒 Sổ Chợ Chung</Text>
    <Text style={styles.title}>{modes[mode]}</Text>
    <Text style={styles.subtitle}>Ghi chép chi tiêu và chia tiền đi chợ cùng nhau.</Text>
-   {!mobileAuthConfigured&&<Text style={styles.warning}>Chưa cấu hình máy chủ Supabase. Có thể xem giao diện, nhưng không đăng ký/đăng nhập thật. Bấm Dùng thử để vào ứng dụng mẫu.</Text>}
+   {!mobileAuthConfigured&&<Text style={styles.warning}>Chưa cấu hình máy chủ Supabase. Chưa thể đăng ký hoặc đăng nhập thật. Chủ dự án cần thiết lập máy chủ trước khi phát hành.</Text>}
    <View style={styles.tabs}>
     <Pressable accessibilityRole="button" onPress={()=>change('login')} style={[styles.tab,mode==='login'&&styles.tabActive]}><Text style={styles.tabText}>Đăng nhập</Text></Pressable>
     <Pressable accessibilityRole="button" onPress={()=>change('register')} style={[styles.tab,mode==='register'&&styles.tabActive]}><Text style={styles.tabText}>Đăng ký</Text></Pressable>
@@ -113,7 +113,7 @@ function AuthForm({allowPreview,onPreview}:{allowPreview:boolean,onPreview:()=>v
 export function MobileAuthGate({children}:{children:(session:UserSession)=>React.ReactNode}){
  const [session,setSession]=useState<Session|null>(null);
  const [ready,setReady]=useState(!mobileAuthConfigured);
- const [preview,setPreview]=useState(false);
+ 
  useEffect(()=>{
   if(!mobileAuth)return;
   const client=mobileAuth;
@@ -131,9 +131,9 @@ export function MobileAuthGate({children}:{children:(session:UserSession)=>React
   return()=>{active=false;subscription.unsubscribe();appSubscription.remove();client.auth.stopAutoRefresh();};
  },[]);
  if(!ready)return <View style={styles.loading}><ActivityIndicator color={GREEN}/><Text>Đang kiểm tra đăng nhập...</Text></View>;
- if(!session&&!preview)return <AuthForm allowPreview={!mobileAuthConfigured} onPreview={()=>setPreview(true)}/>;
+ if(!session)return <AuthForm allowPreview={false} onPreview={()=>{}}/>;
  return <>{children({userId:session?.user.id??'demo',email:session?.user.email??null,configured:mobileAuthConfigured,
-   signOut:async()=>{if(mobileAuth){const {error}=await mobileAuth.auth.signOut();if(error)throw error;}else setPreview(false);}
+   signOut:async()=>{if(mobileAuth){const {error}=await mobileAuth.auth.signOut();if(error)throw error;}}
  })}</>;
 }
 const styles=StyleSheet.create({
