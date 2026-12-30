@@ -344,7 +344,7 @@ create or replace function public.report_payment(p_group uuid,p_recipient uuid,p
 returns uuid language plpgsql security definer set search_path='' as $$
 declare v_sender bigint;v_recipient bigint;v_id uuid;v_pending bigint;
 begin
- if not public.is_member(p_group) or not public.is_member(p_group,p_recipient) or auth.uid()=p_recipient
+ if not public.is_member(p_group) or not exists(select 1 from public.group_members where group_id=p_group and user_id=p_recipient) or auth.uid()=p_recipient
  then raise exception 'Người trả/nhận không hợp lệ';end if;
  if p_amount is null or p_amount<=0 or p_method not in ('cash','bank') then raise exception 'Thanh toán không hợp lệ';end if;
  perform pg_advisory_xact_lock(hashtextextended(p_group::text,0));
