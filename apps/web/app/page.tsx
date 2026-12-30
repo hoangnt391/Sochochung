@@ -15,7 +15,7 @@ import {
 type Tab='home'|'bills'|'new'|'debt'|'friends'|'profile';
 const format=(n:number)=>Number(n).toLocaleString('vi-VN')+'đ';
 const today=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');};
-const initialRaw='60k chả\n35k trứng\n5k hành hoa';
+const initialRaw='';
 const tabs:[Tab,string][]=[['home','⌂ Trang chủ'],['bills','▤ Hóa đơn'],['new','＋ Thêm bill'],['debt','⇄ Công nợ'],['friends','♧ Bạn bè & Nhóm'],['profile','⚙ Cá nhân']];
 export default function Home(){
  const {userId,email,logout}=useAuthIdentity();
