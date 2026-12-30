@@ -31,7 +31,7 @@ export default function App(){
  const [store,setStore]=useState('Chợ dân sinh');
  const [note,setNote]=useState('');
  const [date,setDate]=useState(today());
- const [checked,setChecked]=useState<string[]>(['An']);
+ const [checked,setChecked]=useState<string[]>([]);
  const [receipt,setReceipt]=useState('');
  const [selectedId,setSelectedId]=useState('');
  const [period,setPeriod]=useState<'day'|'month'|'all'>('all');
@@ -67,7 +67,7 @@ export default function App(){
  function pay(){
   if(!currentTransfer)return;
   try {
-   const money=Number(payAmount.replace(/[.,\s]/g,''))||currentTransfer.amount;
+   const money=payAmount.trim()?Number(payAmount.replace(/[.,\s]/g,'')):currentTransfer.amount;
    setState(createPayment(state,actor,{id:'pay-'+Date.now().toString(36),recipientId:currentTransfer.to,amount:money,method,createdAt:fresh()}));
    setPayAmount('');
    Alert.alert('Đang chờ xác nhận','Bên nhận phải kiểm tra và xác thực trước khi trừ công nợ.');
@@ -145,7 +145,7 @@ export default function App(){
   </>;
   return <>
     <Card>{row('Người đang xem',actor)}<Text style={styles.notice}>Chuyển tài khoản dưới đây chỉ để kiểm thử quyền và xác nhận tiền, không phải đăng nhập thật.</Text>
-      <View style={styles.chips}>{state.members.map(m=><Chip key={m} label={m} active={actor===m} onPress={()=>{setActor(m);setChecked([m]);}}/>)}</View>
+      <View style={styles.chips}>{state.members.map(m=><Chip key={m} label={m} active={actor===m} onPress={()=>{setActor(m);setChecked([]);}}/>)}</View>
     </Card>
     {heading('Ảnh QR ngân hàng của '+actor)}
     <Card>{qr[actor]?<Image source={{uri:qr[actor]}} style={styles.qr}/>:<Text style={styles.muted}>Chưa có ảnh QR</Text>}<Action label="Tải ảnh QR từ thư viện" onPress={()=>chooseImage('qr')} secondary/></Card>
