@@ -1,14 +1,6 @@
 name: Android APK Preview
 on:
   workflow_dispatch:
-  push:
-    branches: [main, 'dev/**']
-    paths:
-      - 'apps/mobile/**'
-      - 'packages/core/**'
-      - 'supabase/**'
-      - 'package.json'
-      - '.github/workflows/android-apk.yml'
 permissions:
   contents: read
 concurrency:
@@ -54,8 +46,14 @@ jobs:
           fi
       - name: Install JavaScript dependencies
         run: npm install --no-audit --no-fund
-      - name: Check bill and debt logic
+      - name: Check bill/debt/auth rules
         run: npm test
+      - name: Type-check both Web and Android clients
+        run: |
+          npm run check:web
+          npm run check:mobile
+      - name: Verify Web can be built
+        run: npm run build:web
       - name: Generate Android native project
         working-directory: apps/mobile
         run: npx expo prebuild --platform android --non-interactive --no-install
