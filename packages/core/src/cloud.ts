@@ -83,9 +83,26 @@ export async function respondGroupInvite(client:SupabaseClient,id:string,accept:
  const {error}=await client.rpc('respond_group_invite',{p_invite:id,p_accept:accept});
  if(error)throw new Error(error.message);
 }
-export async function listBills(client:SupabaseClient,groupId:string):Promise<CloudBill[]>{
- const {data,error}=await client.from('bills').select('id,group_id,payer_id,shop,note,purchased_at,total_vnd,receipt_path,created_at,deleted_at,bill_items(id,name,quantity,unit_price_vnd),bill_shares(user_id,amount_vnd)')
- .eq('group_id',groupId).is('deleted_at',null).order('purchased_at',{ascending:false}).limit(500);
+export const BILL_PAGE_SIZE=40;
+export type BillPeriod='all'|'day'|'month';
+// Fetch only one page (+1 sentinel row) even when the group has years of history.
+// The balances RPC still calculates money across every historical bill.
+export async function listBills(client:SupabaseClient,groupId:string,page=0,period:BillPeriod='all',referenceDate?:string):Promise<CloudBill[]>{
+ if(!Number.isSafeInteger(page)||page<0)throw new Error('Trang hóa đơn không hợp lệ.');
+ let query=client.from('bills').select('id,group_id,payer_id,shop,note,purchased_at,total_vnd,receipt_path,created_at,deleted_at,bill_items(id,name,quantity,unit_price_vnd),bill_shares(user_id,amount_vnd)')
+ .eq('group_id',groupId).is('deleted_at',null);
+ if(period!=='all'){
+  if(!referenceDate||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(referenceDate))throw new Error('Ngày lọc hóa đơn không hợp lệ.');
+  if(period==='day')query=query.eq('purchased_at',referenceDate);
+  else{
+   const [year,month]=referenceDate.split('-').map(Number);
+   const start=`${year}-${String(month).padStart(2,'0')}-01`;
+   const end=month===12?`${year+1}-01-01`:`${year}-${String(month+1).padStart(2,'0')}-01`;
+   query=query.gte('purchased_at',start).lt('purchased_at',end);
+  }
+ }
+ const {data,error}=await query.order('purchased_at',{ascending:false}).order('created_at',{ascending:false}).order('id',{ascending:false})
+ .range(page*BILL_PAGE_SIZE,(page+1)*BILL_PAGE_SIZE);
  return unwrap(data,error) as CloudBill[];
 }
 export function quickItems(raw:string):{name:string;qty:number;price:number}[]{
@@ -145,7 +162,7 @@ export async function decideCloudPayment(client:SupabaseClient,id:string,receive
 }
 export async function uploadBankQr(client:SupabaseClient,me:Uid,blob:ArrayBuffer,fileExt='png',bankName='',holderName=''){
  const safeExt=['png','jpg','jpeg','webp'].includes(fileExt)?fileExt:'png';
- if(blob.byteLength>4_000_000)throw new Error('Ảnh QR cần nhỏ hơn 4 MB.');
+ if(blob.byteLength>1_500_000)throw new Error('Ảnh QR cần nhỏ hơn 1,5 MB sau khi nén.');
  const path=me+'/'+String(Date.now())+'-'+Math.random().toString(36).slice(2,14)+'.'+safeExt;
  const {error}=await client.storage.from('bank-qr').upload(path,blob,{contentType:'image/'+(safeExt==='jpg'?'jpeg':safeExt),upsert:false});
  if(error)throw new Error(error.message);
@@ -162,7 +179,7 @@ export async function getBankQr(client:SupabaseClient,userId:Uid):Promise<{url:s
  return {url:signed.data.signedUrl,bankName:data.bank_name,holderName:data.holder_name};
 }
 export async function uploadReceipt(client:SupabaseClient,group:Uid,me:Uid,blob:ArrayBuffer,ext='jpg'){
- if(blob.byteLength>8_000_000)throw new Error('Hóa đơn cần nhỏ hơn 8 MB.');
+ if(blob.byteLength>1_500_000)throw new Error('Ảnh cần nhỏ hơn 1,5 MB sau khi nén để tiết kiệm dung lượng.');
  const safe=['jpg','jpeg','png','webp'].includes(ext)?ext:'jpg';
  const path=group+'/'+me+'/'+String(Date.now())+'-'+Math.random().toString(36).slice(2,14)+'.'+safe;
  const {error}=await client.storage.from('receipts').upload(path,blob,{contentType:'image/'+(safe==='jpg'?'jpeg':safe),upsert:false});
