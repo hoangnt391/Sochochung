@@ -44,3 +44,5 @@ jobs:
           done
       - name: Verify RLS, friends, groups, bills and partial confirmation
         run: psql -v ON_ERROR_STOP=1 -f supabase/tests/core-smoke.sql
+      - name: Verify owner-only names, arbitrary closing dates and debt carry-over
+        run: psql -v ON_ERROR_STOP=1 -f supabase/tests/solo-smoke.sql
