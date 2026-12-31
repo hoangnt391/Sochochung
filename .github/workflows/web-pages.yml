@@ -71,3 +71,5 @@ jobs:
       - name: Deploy to GitHub Pages (must be enabled in repository settings)
         id: deployment
         uses: actions/deploy-pages@v4
+
+# Rebuild requested after Supabase SQL 005 migration was applied.
