@@ -8,7 +8,7 @@ type Mode='login'|'register'|'forgot'|'phone'|'verify';
 type UserSession={userId:string;email:string|null;signOut:()=>Promise<void>;configured:boolean};
 const GREEN='#176b4d';
 const modes:Record<Mode,string>={
- login:'Đăng nhập',register:'Đăng ký tài khoản',forgot:'Quên mật khẩu',
+ login:'Đăng nhập',register:'Tạo tài khoản chủ',forgot:'Quên mật khẩu',
  phone:'Đăng nhập bằng SMS',verify:'Xác nhận mã SMS'
 };
 function AuthForm({allowPreview,onPreview}:{allowPreview:boolean,onPreview:()=>void}){
@@ -52,7 +52,7 @@ function AuthForm({allowPreview,onPreview}:{allowPreview:boolean,onPreview:()=>v
     case 'register':{
      const {data,error}=await mobileAuth.auth.signUp({email:addr,password});
      if(error)throw error;
-     if(!data.session){setNotice('Nếu email đủ điều kiện, hãy kiểm tra thư xác minh (cả Spam) trước khi đăng nhập.');setMode('login');setPassword('');setConfirm('');}
+     if(!data.session){setNotice('Nếu Supabase yêu cầu xác minh email, có thể tắt Confirm email trong dashboard để bỏ bước này. Thành viên không cần tài khoản.');setMode('login');setPassword('');setConfirm('');}
      break;
     }
     case 'forgot':{
@@ -95,7 +95,7 @@ function AuthForm({allowPreview,onPreview}:{allowPreview:boolean,onPreview:()=>v
   <View style={styles.card}>
    <Text style={styles.brand}>🛒 Sổ Chợ Chung</Text>
    <Text style={styles.title}>{modes[mode]}</Text>
-   <Text style={styles.subtitle}>Ghi chép chi tiêu và chia tiền đi chợ cùng nhau.</Text>
+   <Text style={styles.subtitle}>Một người quản lý các nhóm, hóa đơn và công nợ; thành viên chỉ cần có tên.</Text>
    {!mobileAuthConfigured&&<Text style={styles.warning}>Chưa cấu hình máy chủ Supabase. Chưa thể đăng ký hoặc đăng nhập thật. Chủ dự án cần thiết lập máy chủ trước khi phát hành.</Text>}
    <View style={styles.tabs}>
     <Pressable accessibilityRole="button" onPress={()=>change('login')} style={[styles.tab,mode==='login'&&styles.tabActive]}><Text style={styles.tabText}>Đăng nhập</Text></Pressable>
@@ -116,12 +116,12 @@ function AuthForm({allowPreview,onPreview}:{allowPreview:boolean,onPreview:()=>v
    <View style={styles.links}>
     {mode==='login'?<>
       <Pressable accessibilityRole="button" onPress={()=>change('forgot')}><Text style={styles.link}>Quên mật khẩu?</Text></Pressable>
-      <Pressable accessibilityRole="button" onPress={()=>change('phone')}><Text style={styles.link}>Đăng nhập bằng SMS</Text></Pressable>
+      
       <Pressable accessibilityRole="button" accessibilityState={{disabled:busy||!mobileAuthConfigured}} disabled={busy||!mobileAuthConfigured} onPress={()=>void resendVerification()}><Text style={styles.link}>Gửi lại email xác minh</Text></Pressable>
     </>:<Pressable accessibilityRole="button" onPress={()=>change('login')}><Text style={styles.link}>Quay lại đăng nhập</Text></Pressable>}
    </View>
    {allowPreview&&<Pressable accessibilityRole="button" style={styles.demoButton} onPress={onPreview}><Text style={styles.demoText}>Tiếp tục dùng thử không cần tài khoản</Text></Pressable>}
-   <Text style={styles.hint}>Phiên đăng nhập được lưu bằng Supabase Auth; mật khẩu không lưu dạng chữ thường. Dữ liệu thực được lưu và đồng bộ với Web qua cơ sở dữ liệu Supabase, theo quyền truy cập của từng nhóm. SMS cần kích hoạt dịch vụ gửi tin ở Supabase.</Text>
+   <Text style={styles.hint}>Phiên đăng nhập được lưu bằng Supabase Auth; mật khẩu không lưu dạng chữ thường. Dữ liệu thực được lưu và đồng bộ với Web qua cơ sở dữ liệu Supabase, theo quyền truy cập của từng nhóm. Thành viên không phải xác minh email/SMS hoặc cài ứng dụng.</Text>
   </View>
  </ScrollView>
  </KeyboardAvoidingView>;
