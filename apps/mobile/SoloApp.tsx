@@ -14,7 +14,7 @@ import {receiptOcrToQuickEntry} from '../../packages/core/src/ocr';
 import {
  type SoloGroup,type SoloMember,type SoloBill,type SoloBalance,type SoloPayment,type SoloPeriod,
  SOLO_PAGE_SIZE,validDate,dateBefore,validateDateRange,money,soloGroups,soloCreateGroup,
- soloDeleteGroup,soloMembers,soloAddMember,soloRenameMember,soloBills,soloSaveBill,
+ soloDeleteGroup,soloMembers,soloAddMember,soloRenameMember,soloBills,soloBillTotals,soloSaveBill,
  soloDeleteBill,soloBalances,soloPayments,soloPeriods,soloClose,outstanding
 } from '../../packages/core/src/solo';
 
@@ -75,16 +75,19 @@ export default function SoloApp({identity}:{identity:Identity}){
  const [start,setStart]=useState(firstOfMonth());
  const [end,setEnd]=useState(today());
  const [preview,setPreview]=useState<Preview|null>(null);
+ const [periodPayer,setPeriodPayer]=useState('');
+ const [periodTotals,setPeriodTotals]=useState({total:0,count:0});
+ useEffect(()=>{setPeriodPayer('');},[groupId]);
  const [periodBills,setPeriodBills]=useState<SoloBill[]>([]);
  const [periodPage,setPeriodPage]=useState(0),[periodMore,setPeriodMore]=useState(false);
  const [periodLoading,setPeriodLoading]=useState(false),[periodError,setPeriodError]=useState('');
- useEffect(()=>{setPeriodPage(0);},[groupId,start,end]);
+ useEffect(()=>{setPeriodPage(0);},[groupId,start,end,periodPayer]);
  useEffect(()=>{
   if(tab!=='debt'||!groupId||!validDate(start)||!validDate(end)||start>end){setPeriodBills([]);setPeriodMore(false);setPeriodLoading(false);setPeriodError('');return;}
   let active=true;setPeriodLoading(true);setPeriodError('');setPeriodBills([]);
-  soloBills(client,groupId,periodPage,start,end).then(r=>{if(active){setPeriodBills(r.rows);setPeriodMore(r.hasMore);}}).catch(e=>{if(active)setPeriodError(e instanceof Error?e.message:'Không tải được hóa đơn.');}).finally(()=>{if(active)setPeriodLoading(false);});
+  Promise.all([soloBills(client,groupId,periodPage,start,end,periodPayer||undefined),soloBillTotals(client,groupId,start,end,periodPayer||undefined)]).then(([r,t])=>{if(active){setPeriodBills(r.rows);setPeriodMore(r.hasMore);setPeriodTotals(t);}}).catch(e=>{if(active)setPeriodError(e instanceof Error?e.message:'Không tải được hóa đơn.');}).finally(()=>{if(active)setPeriodLoading(false);});
   return()=>{active=false;};
- },[client,tab,groupId,start,end,periodPage,bills]);
+ },[client,tab,groupId,start,end,periodPage,periodPayer,bills]);
  const requestRef=useRef(0);
  const active=groups.find(g=>g.id===groupId);
  const parsed=useMemo(()=>parseQuickEntry(raw),[raw]);
@@ -329,8 +332,10 @@ export default function SoloApp({identity}:{identity:Identity}){
    </Card>
    <Card>{heading('Chi tiết chi tiêu trong kỳ')}
     <Text style={styles.hint}>{dateVN(start)} – {dateVN(end)}</Text>
+ <Text style={styles.strong}>Người chi</Text><View style={styles.chips}><Button secondary={!!periodPayer} onPress={()=>{setPeriodPage(0);setPeriodPayer('');}}>Tất cả</Button>{members.map(m=><Button key={m.id} secondary={periodPayer!==m.id} onPress={()=>{setPeriodPage(0);setPeriodPayer(m.id);}}>{m.name}</Button>)}</View>
     {periodLoading?<ActivityIndicator color={GREEN}/>:periodError?<Text style={{color:RED}}>{periodError}</Text>:<>
-     <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator={true}>
+     <Text style={styles.strong}>Tổng đã chi: {money(periodTotals.total)} · {periodTotals.count} hóa đơn</Text>
+ <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator={true}>
       <View style={{minWidth:650}}>
        <View style={{flexDirection:'row',backgroundColor:'#e8f3eb',padding:9}}>
         {['Ngày chi','Người chi','Số tiền (nội dung)','Nhận chia'].map((t,i)=><Text key={t} style={{width:[110,115,235,170][i],fontWeight:'700',color:INK}}>{t}</Text>)}
