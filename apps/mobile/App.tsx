@@ -1,6 +1,7 @@
 import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {ActivityIndicator,Alert,AppState,Image,KeyboardAvoidingView,Linking,Platform,Pressable,ScrollView,StatusBar,StyleSheet,Text,TextInput,useWindowDimensions,View} from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import * as ImageManipulator from 'expo-image-manipulator';
 import {extractTextFromImage,isSupported as ocrSupported} from 'expo-text-extractor';
 import {File} from 'expo-file-system';
 import {MobileAuthGate} from './Auth';
@@ -155,7 +156,18 @@ function LiveApp({identity}:{identity:Identity}){
    const result=await ImagePicker.launchImageLibraryAsync({mediaTypes:['images'],quality:.8,allowsEditing:false});
    if(result.canceled||!result.assets.length)return;
    const image=result.assets[0];
-   const payload={uri:image.uri,name:image.fileName||('photo-'+Date.now()+'.jpg')};
+   const ratio=Math.min(1,1280/Math.max(image.width,image.height));
+   const actions=ratio<1?[{resize:{width:Math.max(1,Math.round(image.width*ratio)),height:Math.max(1,Math.round(image.height*ratio))}}]:[];
+   const first=await ImageManipulator.manipulateAsync(image.uri,actions,{format:ImageManipulator.SaveFormat.JPEG,compress:.58});
+   const smallFile=new File(first.uri);
+   let uri=first.uri;
+   if(smallFile.size>1_450_000){
+     const smaller=await ImageManipulator.manipulateAsync(first.uri,[{resize:{width:950}}],{format:ImageManipulator.SaveFormat.JPEG,compress:.38});
+     uri=smaller.uri;
+     try{smallFile.delete();}catch{/* cache cleanup */ }
+   }
+   if(new File(uri).size>1_450_000)throw Error('Ảnh vẫn còn quá lớn. Hãy cắt viền hoặc chọn ảnh khác.');
+   const payload={uri,name:'upload-'+Date.now()+'.jpg'};
    if(type==='qr')setQrFile(payload);else setProof(payload);
   }catch(e){notify(e instanceof Error?e.message:'Không thể mở thư viện ảnh.');}
  }
