@@ -21,6 +21,7 @@ function AuthForm({allowPreview,onPreview}:{allowPreview:boolean,onPreview:()=>v
  const [busy,setBusy]=useState(false);
  const [notice,setNotice]=useState('');
  const [failure,setFailure]=useState(false);
+ const [lastResendAt,setLastResendAt]=useState(0);
  function change(next:Mode){setMode(next);setNotice('');setFailure(false);setPassword('');setConfirm('');setOtp('');}
  async function submit(){
   if(!mobileAuth||busy)return;
@@ -75,6 +76,20 @@ function AuthForm({allowPreview,onPreview}:{allowPreview:boolean,onPreview:()=>v
   }catch(e){setFailure(true);setNotice(safeAuthError(e instanceof Error?e.message:'Lỗi'));}
   finally{setBusy(false);}
  }
+ async function resendVerification(){
+  if(busy||!mobileAuth)return;
+  const address=normalizeEmail(email);
+  if(!isValidEmail(address)){setNotice('Nhập email đã dùng đăng ký để gửi lại xác minh.');setFailure(true);return;}
+  if(Date.now()-lastResendAt<60_000){setNotice('Đã yêu cầu gần đây. Kiểm tra email/Spam rồi mới thử lại.');setFailure(false);return;}
+  setBusy(true);setNotice('');setFailure(false);
+  try{
+   const {error}=await mobileAuth.auth.resend({type:'signup',email:address});
+   if(error)throw error;
+   setLastResendAt(Date.now());
+   setNotice('Đã gửi yêu cầu. Kiểm tra email/Spam. Nếu vẫn không nhận, chủ ứng dụng cần cấu hình SMTP Supabase.');
+  }catch(e){setFailure(true);setNotice(safeAuthError(e instanceof Error?e.message:'Lỗi gửi email'));}
+  finally{setBusy(false);}
+ }
  return <KeyboardAvoidingView style={{flex:1,backgroundColor:'#f0f7f1'}} behavior={Platform.OS==='ios'?'padding':undefined}>
  <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.container}>
   <View style={styles.card}>
@@ -102,6 +117,7 @@ function AuthForm({allowPreview,onPreview}:{allowPreview:boolean,onPreview:()=>v
     {mode==='login'?<>
       <Pressable accessibilityRole="button" onPress={()=>change('forgot')}><Text style={styles.link}>Quên mật khẩu?</Text></Pressable>
       <Pressable accessibilityRole="button" onPress={()=>change('phone')}><Text style={styles.link}>Đăng nhập bằng SMS</Text></Pressable>
+      <Pressable accessibilityRole="button" accessibilityState={{disabled:busy||!mobileAuthConfigured}} disabled={busy||!mobileAuthConfigured} onPress={()=>void resendVerification()}><Text style={styles.link}>Gửi lại email xác minh</Text></Pressable>
     </>:<Pressable accessibilityRole="button" onPress={()=>change('login')}><Text style={styles.link}>Quay lại đăng nhập</Text></Pressable>}
    </View>
    {allowPreview&&<Pressable accessibilityRole="button" style={styles.demoButton} onPress={onPreview}><Text style={styles.demoText}>Tiếp tục dùng thử không cần tài khoản</Text></Pressable>}
