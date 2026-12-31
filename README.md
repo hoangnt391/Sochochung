@@ -6,11 +6,11 @@ Source code: Next.js 16 + Expo React Native + TypeScript + Supabase PostgreSQL/A
 - Mã Web/App đã dùng giao diện đăng nhập có xác thực Supabase và gọi API Supabase thật cho nhóm, kết bạn, bill, công nợ và thanh toán. **Không còn cửa vào bản demo nếu chưa có backend.**
 - Bộ dữ liệu mẫu cũ đã được gỡ khỏi các màn hình chính. Dữ liệu thực nằm trong PostgreSQL khi Supabase được cấu hình.
 - **Supabase project đã được tạo: `tpjdecdtfuiinbpvmpno`.** Project URL và publishable key có trong các file `.env.example`; tuy nhiên **chưa xác nhận đã chạy migrations trên database thật**, chưa cấu hình host Web production hay bộ ký APK. Nếu chưa cấu hình backend tại runtime, các nút đăng ký/đăng nhập được khóa. Không phát hành APK khi backend chưa hoạt động.
-- Chức năng đọc chữ OCR từ ảnh hóa đơn và kiểm thử đăng nhập thực với SMTP/SMS chưa hoàn thiện (cần dịch vụ OCR và cấu hình của chủ dự án).
+- OCR hóa đơn đã được tích hợp vào màn hình tạo bill: Android/iOS nhận dạng chữ trên thiết bị qua ML Kit/Vision; Web nhận dạng trong trình duyệt qua Tesseract.js. Ảnh hóa đơn mới không được upload lên Supabase, chỉ lưu các dòng món/giá sau khi người dùng kiểm tra và bấm lưu. Chưa hoàn tất kiểm thử camera thực trên APK và hai tài khoản xác minh SMS/SMTP.
 
 ## Thiết lập Supabase thật (bắt buộc một lần)
 1. Sử dụng Supabase project hiện có `tpjdecdtfuiinbpvmpno`, **không tạo project mới**.
-2. Với database mới và trống, trong Supabase SQL Editor chạy **một lần** toàn bộ file `supabase/setup_new_project.sql`. File này chứa đủ 4 migration theo đúng thứ tự và nằm trong một transaction để tự rollback nếu lỗi. Nếu database đã chạy một phần thì không dùng file này: quản lý các file riêng trong `supabase/migrations/` bằng Supabase CLI và kiểm tra trạng thái migration trước.
+2. Với database mới và trống, trong Supabase SQL Editor chạy **một lần** toàn bộ file `supabase/setup_new_project.sql` (đã được người dùng báo là chạy xong, và CI live xác nhận 13 bảng private có phản hồi). File này chứa đủ 4 migration theo đúng thứ tự và nằm trong một transaction để tự rollback nếu lỗi. Nếu database đã chạy một phần thì không dùng file này: quản lý các file riêng trong `supabase/migrations/` bằng Supabase CLI và kiểm tra trạng thái migration trước.
    Các migration tạo bảng, RLS, RPC giao dịch, nhật ký, private Storage, bảng công nợ, realtime và kiểm tra bằng chứng chuyển khoản.
 3. Authentication → Providers: bật Email, xác minh email. Cấu hình SMTP hợp lệ cho việc gửi email thật.
 4. Authentication → URL Configuration: đặt **Site URL** thành domain Web đã deploy, thêm đúng redirect URL cho Web. Nếu dùng Phone OTP, cần bật nhà cung cấp SMS thật; không có thì dùng đăng ký/đăng nhập email.
@@ -53,6 +53,8 @@ Web: http://localhost:3000. Mobile: Expo Go phù hợp SDK 58 để chạy thử
 - Tìm bạn qua email/SĐT **đã xác minh**, chỉ khi chủ tài khoản bật cho phép tìm kiếm. Gửi/nhận lời mời.
 - Tạo nhóm, mời bạn đã kết bạn, xác nhận lời mời; nhóm có nhiều thành viên, trưởng nhóm.
 - Nhập bill nhiều dòng, hỗ trợ tiền trước/sau tên món; người thêm bill là người ứng tiền; chọn độc lập người chia, chia dư chính xác 1đ.
+- **Quét trực tiếp bằng camera:** nút 'Chụp hóa đơn' trên Android/iOS xin quyền camera khi bấm, OCR hoàn toàn trên thiết bị, xóa ảnh chụp khỏi cache ứng dụng sau quét (best effort), không upload/lưu ảnh hóa đơn mới. Web dùng camera sau của điện thoại hoặc file input và OCR trong trình duyệt. Người dùng kiểm tra/sửa chữ và giá trước khi lưu. Lưu ý ứng dụng không quản lý bản sao do ứng dụng camera/OS tự tạo ở bên ngoài app.
+- **Tải theo trang** 40 hóa đơn và lọc ngày/tháng ngay tại Supabase, tránh lấy toàn bộ lịch sử; realtime gom các sự kiện trước khi tải lại và giảm tần suất polling. Công nợ tính trên toàn bộ lịch sử qua RPC nhóm.
 - Cộng dồn công nợ mọi tháng/năm; xem số dư ròng; chốt kỳ không xóa nợ chưa trả.
 - Thanh toán tiền mặt/chuyển khoản, cho phép thanh toán một phần; **chỉ đúng người nhận** mới xác nhận đã nhận; chống trừ tiền hai lần bằng RPC giao dịch và nhật ký.
 - Lưu QR ngân hàng ở bucket private và hiển thị QR của người nhận có cùng nhóm; tải ảnh hóa đơn có quyền truy cập theo nhóm.
@@ -66,4 +68,10 @@ Web: http://localhost:3000. Mobile: Expo Go phù hợp SDK 58 để chạy thử
 - `Android Release APK`: nhấn Run workflow khi đã cấu hình URL/key Supabase, cơ sở dữ liệu thật, máy chủ email/SMS và bộ signing key ổn định; CI chạy thêm unit/type/build trước khi biên dịch APK. Không tự tạo khóa ký mới theo từng lần build.
 
 ## Giới hạn còn lại trước khi phát hành chính thức
-Phải có Supabase project và domain Web thật để kiểm thử **E2E hai tài khoản trên hai thiết bị**, xác minh email/SMS, quét OCR ảnh hóa đơn; kiểm tra chính sách dữ liệu và chạy kiểm thử hiệu năng với nhiều nhóm. Kiểm thử SQL/local runner chưa thể thay thế kiểm thử trên Supabase đã deploy. Bản chưa cấu hình backend không phải bản phát hành thật.
+Phải có Supabase project và domain Web thật để kiểm thử **E2E hai tài khoản trên hai thiết bị**, xác minh email/SMS, quét OCR ảnh hóa đơn trên thiết bị vật lý; kiểm tra chính sách dữ liệu và chạy kiểm thử hiệu năng với nhiều nhóm. Kiểm thử SQL/local runner chưa thể thay thế kiểm thử trên Supabase đã deploy. Bản chưa cấu hình backend không phải bản phát hành thật.
+
+## Quyền riêng tư và gói miễn phí
+- **Ảnh quét hóa đơn mới:** không lưu lên Supabase Storage, không gửi đến máy chủ OCR; Android/iOS xử lý cục bộ và cố xóa file cache bằng File.delete() trong `finally`; Web dùng Tesseract.js trong trình duyệt (tải mô hình OCR nhưng không upload ảnh). Chỉ sau khi chủ tài khoản nhấn Lưu mới ghi tên món, giá, tổng và chia tiền lên database.
+- **Ảnh QR ngân hàng và chứng từ chuyển khoản:** vẫn lưu **riêng tư** trong Supabase Storage theo chủ sở hữu/nhóm vì đây là dữ liệu cần xem lại; khác với ảnh quét hóa đơn. Nếu muốn bỏ lưu chứng từ chuyển khoản, cần thay đổi nghiệp vụ xác nhận thanh toán.
+- **Màn hình hóa đơn:** chỉ tải 40 bill mỗi trang; không đưa 500 hoặc nhiều nghìn bill xuống RAM cùng lúc. Các chỉ số chi tiêu trên giao diện tương ứng trang đang hiển thị, không đại diện tổng lịch sử; số dư nợ do `group_balances` tính toàn kỳ. Cần truy vấn tổng hợp riêng nếu muốn thống kê chi toàn kỳ.
+- **Còn phải kiểm chứng:** hiệu năng khi có hàng nghìn bill và nhiều phiên đăng nhập; giải phóng ảnh cache ngoài ứng dụng phụ thuộc chính sách hệ điều hành.
