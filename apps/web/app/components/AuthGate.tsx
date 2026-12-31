@@ -135,7 +135,7 @@ function AuthForm({configured,onPreview,recovery,onRecoveryComplete}: {configure
    </div>
    {screen==='phone'&&<p className="authHint">Đăng nhập SMS cần bật nhà cung cấp gửi tin và tính phí SMS ở Supabase.</p>}
    {onPreview&&<button className="soft authPreview" onClick={onPreview}>Vào bản demo không cần tài khoản</button>}
-   <p className="authHint">Phiên đăng nhập sẽ được ghi nhớ an toàn theo cơ chế Supabase Auth. Không lưu mật khẩu dạng chữ thường. Dữ liệu bill hiện vẫn là bản thử cục bộ, chưa đồng bộ giữa Web và App.</p>
+   <p className="authHint">Phiên đăng nhập sẽ được ghi nhớ an toàn theo cơ chế Supabase Auth. Không lưu mật khẩu dạng chữ thường. Dữ liệu thật được lưu và đồng bộ giữa Web và Android qua Supabase, theo quyền của từng nhóm.</p>
   </div>
  </main>;
 }
