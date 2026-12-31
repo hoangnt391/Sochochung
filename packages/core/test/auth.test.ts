@@ -21,5 +21,9 @@ test('thông báo xác thực không tiết lộ lỗi nội bộ',()=>{
  assert.equal(safeAuthError('Invalid login credentials'),'Email hoặc mật khẩu không chính xác.');
  assert.equal(safeAuthError('Email not confirmed'),'Vui lòng xác minh địa chỉ email trước khi đăng nhập.');
  assert.equal(safeAuthError('Failed to fetch'),'Không kết nối được máy chủ. Kiểm tra Internet và thử lại.');
+ assert.match(safeAuthError('Message delivery timed out. Please try again.'),/dịch vụ gửi email|Dịch vụ gửi email/i);
+ assert.match(safeAuthError('Email address not authorized'),/SMTP/);
+ assert.match(safeAuthError('context deadline exceeded'),/SMTP/);
+ assert.match(safeAuthError('SMS provider not configured'),/SMS/);
  assert.equal(safeAuthError('secret token ABC123'),'Không thể xác thực tài khoản. Vui lòng thử lại.');
 });
