@@ -13,18 +13,22 @@ test('không lộ dữ liệu khi chưa cấu hình máy chủ và không tràn 
 });
 test('form đăng ký xác nhận mật khẩu và không tạo tài khoản giả',async({page})=>{
  await page.goto('/');
- await page.getByRole('button',{name:'Đăng ký',exact:true}).click();
+ await page.getByRole('button',{name:'Tạo tài khoản chủ',exact:true}).click();
  await expect(page.getByRole('heading',{name:'Tạo tài khoản'})).toBeVisible();
  await expect(page.getByLabel('Email / Gmail')).toBeVisible();
  await expect(page.getByLabel('Xác nhận mật khẩu')).toBeVisible();
  await expect(page.getByRole('button',{name:'Tạo tài khoản'})).toBeDisabled();
 });
-test('đường đi quên mật khẩu và OTP có form đúng',async({page})=>{
+test('quên mật khẩu và chế độ một tài khoản chủ',async({page})=>{
  await page.goto('/');
  await page.getByRole('button',{name:'Quên mật khẩu?'}).click();
  await expect(page.getByRole('heading',{name:'Quên mật khẩu'})).toBeVisible();
  await page.getByRole('button',{name:'Quay về đăng nhập'}).click();
- await page.getByRole('button',{name:'Đăng nhập bằng SMS'}).click();
- await expect(page.getByRole('heading',{name:'Đăng nhập bằng số điện thoại'})).toBeVisible();
- await expect(page.getByLabel('Số điện thoại Việt Nam')).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Đăng nhập'})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Đăng nhập bằng SMS'})).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'Đăng nhập',exact:true}).last()).toBeDisabled();
+});
+
+test.afterEach(async({page})=>{
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(2);
 });
