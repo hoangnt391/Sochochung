@@ -5,15 +5,13 @@ Source code: Next.js 16 + Expo React Native + TypeScript + Supabase PostgreSQL/A
 ## Trạng thái cần hiểu rõ
 - Mã Web/App đã dùng giao diện đăng nhập có xác thực Supabase và gọi API Supabase thật cho nhóm, kết bạn, bill, công nợ và thanh toán. **Không còn cửa vào bản demo nếu chưa có backend.**
 - Bộ dữ liệu mẫu cũ đã được gỡ khỏi các màn hình chính. Dữ liệu thực nằm trong PostgreSQL khi Supabase được cấu hình.
-- **Chưa có dự án Supabase và dịch vụ Web production đã được cấu hình cho repository này.** Nếu chưa cấu hình, các nút đăng ký/đăng nhập được khóa và APK production **không được phép build/phát hành**. Đây là chủ ý để tránh đưa ứng dụng giả hoạt động.
+- **Supabase project đã được tạo: `tpjdecdtfuiinbpvmpno`.** Project URL và publishable key có trong các file `.env.example`; tuy nhiên **chưa xác nhận đã chạy migrations trên database thật**, chưa cấu hình host Web production hay bộ ký APK. Nếu chưa cấu hình backend tại runtime, các nút đăng ký/đăng nhập được khóa. Không phát hành APK khi backend chưa hoạt động.
 - Chức năng đọc chữ OCR từ ảnh hóa đơn và kiểm thử đăng nhập thực với SMTP/SMS chưa hoàn thiện (cần dịch vụ OCR và cấu hình của chủ dự án).
 
 ## Thiết lập Supabase thật (bắt buộc một lần)
-1. Vào https://supabase.com/dashboard tạo **project mới** cho Sổ Chợ Chung.
-2. Trong Supabase SQL Editor, thực thi các tập tin trong `supabase/migrations/` theo thứ tự tên:
-   - `202612310001_core.sql`
-   - `202612310002_realtime.sql`
-   Các migration tạo bảng, RLS, RPC giao dịch, nhật ký, private Storage, bảng công nợ, realtime.
+1. Sử dụng Supabase project hiện có `tpjdecdtfuiinbpvmpno`, **không tạo project mới**.
+2. Với database mới và trống, trong Supabase SQL Editor chạy **một lần** toàn bộ file `supabase/setup_new_project.sql`. File này chứa đủ 4 migration theo đúng thứ tự và nằm trong một transaction để tự rollback nếu lỗi. Nếu database đã chạy một phần thì không dùng file này: quản lý các file riêng trong `supabase/migrations/` bằng Supabase CLI và kiểm tra trạng thái migration trước.
+   Các migration tạo bảng, RLS, RPC giao dịch, nhật ký, private Storage, bảng công nợ, realtime và kiểm tra bằng chứng chuyển khoản.
 3. Authentication → Providers: bật Email, xác minh email. Cấu hình SMTP hợp lệ cho việc gửi email thật.
 4. Authentication → URL Configuration: đặt **Site URL** thành domain Web đã deploy, thêm đúng redirect URL cho Web. Nếu dùng Phone OTP, cần bật nhà cung cấp SMS thật; không có thì dùng đăng ký/đăng nhập email.
 5. Supabase → Project Connect/API: lấy **Project URL** và **Publishable Key** (chỉ dùng publishable/anon, KHÔNG dùng service_role hoặc secret key trong app).
