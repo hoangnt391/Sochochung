@@ -19,7 +19,7 @@ function Choices({label,value,options,onChange}: {label:string;value:string;opti
 }
 type Receipt={title:string;lines:string[];bank?:{bin:string;account:string;amount?:number;content?:string}};
 function ReceiptCard({title,lines,bank}:Receipt){
- const {width}=useWindowDimensions(),ref=useRef<View>(null);
+ const {width}=useWindowDimensions(),ref=useRef<React.ComponentRef<typeof View>>(null);
  const result=useMemo(()=>{try{return {matrix:bank?qrMatrix(bank.bin,bank.account,bank.amount,bank.content):null,error:''};}catch(e){return {matrix:null,error:e instanceof Error?e.message:'Không tạo được QR'};}},[bank?.bin,bank?.account,bank?.amount,bank?.content]);
  const m=result.matrix,n=m?m.length+8:0,scale=m?Math.max(2,Math.floor(Math.min(width-106,280)/n)):0;
  async function share(){
