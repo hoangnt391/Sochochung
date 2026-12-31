@@ -5,6 +5,7 @@ import {compressImage} from '../lib/images';
 import {normalizeVietnamesePhone,isValidEmail} from '../../../packages/core/src/auth';
 import {useAuthIdentity} from './components/AuthGate';
 import {parseQuickEntry} from '../../../packages/core/src/index';
+import {receiptOcrToQuickEntry} from '../../../packages/core/src/ocr';
 import {
  myProfile,saveProfile,findContact,listFriendRequests,listFriends,requestFriend,respondFriend,
  listGroups,createGroup,listMembers,inviteFriend,listGroupInvites,respondGroupInvite,
@@ -46,7 +47,7 @@ export default function Home(){
  const [raw,setRaw]=useState(initialRaw);
  const [note,setNote]=useState('');
  const [shareWith,setShareWith]=useState<string[]>([]);
- const [receipt,setReceipt]=useState<File|null>(null);
+ const [scanning,setScanning]=useState(false);
  const [filter,setFilter]=useState<'all'|'day'|'month'>('all');
  const [payTo,setPayTo]=useState('');
  const [payMoney,setPayMoney]=useState('');
@@ -135,20 +136,37 @@ export default function Home(){
   return()=>{mounted=false;};
  },[client,payTo,groupId,balances]);
  const changeTab=(next:Tab)=>{if(next==='home')setBillPage(0);setTab(next);messageBox('');};
- const clearBill=()=>{setEditId(null);setShop('');setDate(today());setNote('');setRaw('');setShareWith([]);setReceipt(null);changeTab('new');};
+ const clearBill=()=>{setEditId(null);setShop('');setDate(today());setNote('');setRaw('');setShareWith([]);changeTab('new');};
  const editBill=(b:CloudBill)=>{
   if(!isOwner){messageBox('Chỉ trưởng nhóm được sửa bill.',true);return;}
   setEditId(b.id);setShop(b.shop);setDate(b.purchased_at);setNote(b.note);
   setRaw(b.bill_items.map(x=>x.name+' '+x.unit_price_vnd+'đ').join('\n'));
-  setShareWith(b.bill_shares.map(x=>x.user_id));setReceipt(null);changeTab('new');
+  setShareWith(b.bill_shares.map(x=>x.user_id));changeTab('new');
+ };
+ const scanReceipt=async(file:File|null)=>{
+  if(!file)return;
+  if(busy||scanning)return;
+  if(!file.type.startsWith('image/')||file.size>20_000_000){messageBox('Chọn ảnh JPEG/PNG nhỏ hơn 20 MB.',true);return;}
+  setScanning(true);messageBox('');
+  let worker:import('tesseract.js').Worker|null=null;
+  try{
+   // Runs OCR in the browser. Only OCR language/model assets are downloaded, not the photo.
+   const {createWorker}=await import('tesseract.js');
+   worker=await createWorker('vie+eng',1,{cacheMethod:'none'});
+   const result=await worker.recognize(file);
+   const extracted=receiptOcrToQuickEntry(result.data.text);
+   if(!extracted)throw new Error('Không nhận dạng được tên món và giá tiền. Hãy chụp rõ hơn hoặc nhập tay.');
+   setRaw(previous=>previous.trim()?previous.trim()+'\n'+extracted:extracted);
+   setTab('new');messageBox('Đã quét xong. Ảnh không được lưu; hãy kiểm tra tên món và số tiền trước khi lưu.');
+  }catch(e){messageBox(e instanceof Error?e.message:'Không quét được ảnh.',true);}
+  finally{if(worker)await worker.terminate();setScanning(false);}
  };
  const saveBill=()=>void run(async()=>{
   if(!active)throw Error('Hãy tạo/chọn một nhóm.');
   quickItems(raw);
-  let receiptPath:string|undefined;
-  if(receipt)receiptPath=await uploadReceipt(client,groupId,userId,await compressImage(receipt),'jpg');
-  await saveCloudBill(client,{groupId,raw,participants:shareWith,shop,note,date,id:editId||undefined,receiptPath});
-  await refreshLedger(groupId);setEditId(null);setTab('bills');setReceipt(null);
+  // Only text, prices and shares are stored; never upload the photographed receipt.
+  await saveCloudBill(client,{groupId,raw,participants:shareWith,shop,note,date,id:editId||undefined});
+  await refreshLedger(groupId);setEditId(null);setTab('bills');
  },editId?'Đã cập nhật bill và tính lại công nợ.':'Đã lưu bill lên máy chủ.');
  const confirmPayment=(id:string,amount:number)=>void run(async()=>{
   await decideCloudPayment(client,id,amount);await refreshLedger(groupId);
@@ -218,7 +236,10 @@ export default function Home(){
       <label>Ngày mua<input type="date" value={date} onChange={e=>setDate(e.target.value)}/></label></div>
      <label>Nhập nhanh nhiều dòng<textarea rows={8} value={raw} onChange={e=>setRaw(e.target.value)} placeholder={'60k chả\n35k trứng\nBánh cuốn + mì tôm 100k a Hội'}/></label>
      <label>Ghi chú<textarea rows={3} value={note} onChange={e=>setNote(e.target.value)}/></label>
-     <label>Ảnh hóa đơn (không bắt buộc)<input type="file" accept="image/*" onChange={e=>setReceipt(e.target.files?.[0]||null)}/></label>
+     <label>📷 Chụp hóa đơn, nhận dạng chữ (không lưu ảnh)
+       <input type="file" accept="image/*" capture="environment" disabled={scanning} onChange={e=>{const file=e.target.files?.[0]||null;e.target.value='';void scanReceipt(file);}}/>
+     </label>
+     <p className="hint">{scanning?'Đang nhận dạng chữ ngay trên thiết bị…':'Chụp trực tiếp bằng camera sau hoặc chọn ảnh trên máy tính. Chỉ tên món và số tiền được đưa vào form để duyệt; không tải ảnh hóa đơn lên máy chủ.'}</p>
      <h2>Những người chịu tiền</h2>
      <div className="checkboxes">{members.map(m=><label key={m.user_id}><input type="checkbox" checked={shareWith.includes(m.user_id)} onChange={e=>setShareWith(prev=>e.target.checked?[...prev,m.user_id]:prev.filter(id=>id!==m.user_id))}/>{m.name}{m.user_id===userId?' (bạn)':''}</label>)}</div>
     </section><section className="panel"><h2>Kiểm tra trước khi lưu</h2>
