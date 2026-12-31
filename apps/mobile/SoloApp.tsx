@@ -391,7 +391,7 @@ const styles=StyleSheet.create({
  chip:{minHeight:38,backgroundColor:'#edf4ef',borderRadius:12,paddingHorizontal:12,paddingVertical:9,
   alignItems:'center',justifyContent:'center',borderWidth:1,borderColor:'#d5e6da'},
  chipSelected:{backgroundColor:GREEN,borderColor:GREEN},
- chipText:{fontSize:12,color:GREEN,fontWeight:'750'},
+ chipText:{fontSize:12,color:GREEN,fontWeight:'700'},
  line:{flexDirection:'row',justifyContent:'space-between',alignItems:'center',gap:10,paddingVertical:12,
   borderBottomWidth:1,borderBottomColor:'#e8f0ea'},
  lineLabel:{fontSize:13,color:INK,flex:1},
