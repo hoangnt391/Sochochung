@@ -12,7 +12,8 @@ if (!/^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(base) || !apiKey.startsWith('sb
  console.error('Invalid Supabase public URL or publishable key.');process.exit(1);
 }
 const tables=['profiles','friend_requests','friendships','groups','group_members',
- 'group_invites','group_period_closures','bills','bill_items','bill_shares','payments','bank_qrs','audit_events'];
+ 'group_invites','group_period_closures','bills','bill_items','bill_shares','payments','bank_qrs','audit_events',
+ 'solo_groups','solo_members','solo_bills','solo_bill_items','solo_bill_shares','solo_payments','solo_periods'];
 const fail=[];
 let ok=0;
 for(const table of tables){
