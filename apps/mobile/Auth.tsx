@@ -105,7 +105,7 @@ function AuthForm({allowPreview,onPreview}:{allowPreview:boolean,onPreview:()=>v
     </>:<Pressable accessibilityRole="button" onPress={()=>change('login')}><Text style={styles.link}>Quay lại đăng nhập</Text></Pressable>}
    </View>
    {allowPreview&&<Pressable accessibilityRole="button" style={styles.demoButton} onPress={onPreview}><Text style={styles.demoText}>Tiếp tục dùng thử không cần tài khoản</Text></Pressable>}
-   <Text style={styles.hint}>Phiên đăng nhập được lưu bằng Supabase Auth; mật khẩu không lưu dạng chữ thường. Tính năng chia bill vẫn dùng dữ liệu demo cục bộ và chưa đồng bộ Web–App. SMS cần kích hoạt dịch vụ gửi tin ở Supabase.</Text>
+   <Text style={styles.hint}>Phiên đăng nhập được lưu bằng Supabase Auth; mật khẩu không lưu dạng chữ thường. Dữ liệu thực được lưu và đồng bộ với Web qua cơ sở dữ liệu Supabase, theo quyền truy cập của từng nhóm. SMS cần kích hoạt dịch vụ gửi tin ở Supabase.</Text>
   </View>
  </ScrollView>
  </KeyboardAvoidingView>;
