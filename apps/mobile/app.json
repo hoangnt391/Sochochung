@@ -20,7 +20,9 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Cho phép Sổ Chợ Chung chọn ảnh hóa đơn hoặc mã QR ngân hàng."
+          "photosPermission": "Cho phép Sổ Chợ Chung chọn ảnh hóa đơn hoặc mã QR ngân hàng.",
+          "cameraPermission": "Cho phép Sổ Chợ Chung dùng máy ảnh để quét tên món và giá tiền. Ảnh chỉ được xử lý tạm trên điện thoại và xóa ngay sau khi quét.",
+          "microphonePermission": false
         }
       ],
       [
