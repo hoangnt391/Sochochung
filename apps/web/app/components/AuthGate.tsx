@@ -22,6 +22,7 @@ function AuthForm({configured,onPreview,recovery,onRecoveryComplete}: {configure
  const [busy,setBusy]=useState(false);
  const [notice,setNotice]=useState('');
  const [isError,setIsError]=useState(false);
+ const [lastResendAt,setLastResendAt]=useState(0);
  useEffect(()=>{if(recovery)setScreen('change');},[recovery]);
  function change(next:Screen){setScreen(next);setNotice('');setIsError(false);setPassword('');setConfirm('');setOtp('');}
  const headlines:Record<Screen,string>={
@@ -98,6 +99,21 @@ function AuthForm({configured,onPreview,recovery,onRecoveryComplete}: {configure
   }catch(error){setIsError(true);setNotice(safeAuthError(error instanceof Error?error.message:'Lỗi không xác định'));}
   finally{setBusy(false);}
  }
+ async function resendVerification(){
+  if(busy||!authClient)return;
+  const address=normalizeEmail(email);
+  if(!isValidEmail(address)){setNotice('Hãy nhập email đã dùng đăng ký rồi gửi lại xác minh.');setIsError(true);return;}
+  if(Date.now()-lastResendAt<60_000){setNotice('Đã gửi yêu cầu gần đây. Kiểm tra Hộp thư đến và Spam trước khi thử lại.');setIsError(false);return;}
+  setBusy(true);setNotice('');setIsError(false);
+  try{
+   const redirectTo=window.location.origin+(process.env.NEXT_PUBLIC_BASE_PATH||'')+'/';
+   const {error}=await authClient.auth.resend({type:'signup',email:address,options:{emailRedirectTo:redirectTo}});
+   if(error)throw error;
+   setLastResendAt(Date.now());
+   setNotice('Đã gửi yêu cầu xác minh. Kiểm tra hộp thư, Spam; nếu không nhận được, chủ ứng dụng cần kiểm tra SMTP của Supabase.');
+  }catch(error){setIsError(true);setNotice(safeAuthError(error instanceof Error?error.message:'Lỗi gửi email'));}
+  finally{setBusy(false);}
+ }
  return <main className="authPage">
   <div className="authCard">
    <div className="authBrand">🛒 Sổ Chợ Chung</div>
@@ -130,7 +146,7 @@ function AuthForm({configured,onPreview,recovery,onRecoveryComplete}: {configure
     </button>
    </form>
    <div className="authLinks">
-    {screen==='login'&&<><button onClick={()=>change('forgot')}>Quên mật khẩu?</button><button onClick={()=>change('phone')}>Đăng nhập bằng SMS</button></>}
+    {screen==='login'&&<><button onClick={()=>change('forgot')}>Quên mật khẩu?</button><button onClick={()=>change('phone')}>Đăng nhập bằng SMS</button><button disabled={busy||!configured} onClick={()=>void resendVerification()}>Gửi lại email xác minh</button></>}
     {screen!=='login'&&<button onClick={()=>change('login')}>Quay về đăng nhập</button>}
    </div>
    {screen==='phone'&&<p className="authHint">Đăng nhập SMS cần bật nhà cung cấp gửi tin và tính phí SMS ở Supabase.</p>}
