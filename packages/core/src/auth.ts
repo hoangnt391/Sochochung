@@ -21,6 +21,10 @@ export function safeAuthError(message: string): string {
   const text = message.toLowerCase();
   if (/invalid login credentials|invalid credentials/.test(text)) return 'Email hoặc mật khẩu không chính xác.';
   if (/email not confirmed/.test(text)) return 'Vui lòng xác minh địa chỉ email trước khi đăng nhập.';
+  if (/email address not authorized|email not authorized|email_address_not_authorized/.test(text)) return 'Máy chủ chưa cấu hình dịch vụ gửi email cho người dùng ngoài nhóm quản trị. Chủ ứng dụng cần bật SMTP riêng trong Supabase.';
+  if (/message delivery timed out|smtp|error sending (?:confirmation|recovery|magic)|sending (?:confirmation|recovery) email|request_timeout|deadline exceeded|mailer/.test(text)) return 'Dịch vụ gửi email xác minh đang lỗi hoặc phản hồi chậm. Không gửi liên tục; chủ ứng dụng cần kiểm tra Supabase Authentication Logs và cấu hình SMTP.';
+  if (/email.*provider.*disabled|email provider is disabled/.test(text)) return 'Đăng nhập email chưa được bật trong Supabase.';
+  if (/sms provider|sms.*not configured|phone provider is disabled/.test(text)) return 'Chưa cấu hình nhà cung cấp SMS trong Supabase. Hãy dùng email hoặc yêu cầu chủ ứng dụng bật SMS.';
   if (/email rate limit|rate limit|over_email_send_rate_limit/.test(text)) return 'Thử quá nhiều lần, vui lòng thử lại sau.';
   if (/user already registered/.test(text)) return 'Email này đã có tài khoản. Hãy thử đăng nhập.';
   if (/weak password|password should be/.test(text)) return 'Mật khẩu chưa đủ mạnh, hãy chọn mật khẩu khác.';
