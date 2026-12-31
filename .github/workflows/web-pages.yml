@@ -1,0 +1,69 @@
+name: Web static site (GitHub Pages)
+on:
+  push:
+    branches: [dev/mobile-web-mvp]
+    paths:
+      - '.github/workflows/web-pages.yml'
+      - 'apps/web/**'
+      - 'packages/core/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Configure public Supabase values
+        shell: bash
+        run: |
+          set -euo pipefail
+          set -a
+          source apps/web/.env.example
+          set +a
+          test -n "$NEXT_PUBLIC_SUPABASE_URL"
+          test -n "$NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY"
+          echo "NEXT_PUBLIC_SUPABASE_URL=$NEXT_PUBLIC_SUPABASE_URL" >> "$GITHUB_ENV"
+          echo "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=$NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY" >> "$GITHUB_ENV"
+          echo "NEXT_PUBLIC_BASE_PATH=/Sochochung" >> "$GITHUB_ENV"
+          echo "DEPLOY_GITHUB_PAGES=1" >> "$GITHUB_ENV"
+      - name: Install, test and build static Web
+        run: |
+          npm install --no-audit --no-fund
+          npm test
+          npm run check:web
+          npm run build:web
+      - name: Ensure export is present
+        run: |
+          test -f apps/web/out/index.html
+          touch apps/web/out/.nojekyll
+      - name: Upload downloadable Web distribution
+        uses: actions/upload-artifact@v4
+        with:
+          name: SoChoChung-Web-static-real-Supabase
+          path: apps/web/out/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload GitHub Pages bundle
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: apps/web/out
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages (must be enabled in repository settings)
+        id: deployment
+        uses: actions/deploy-pages@v4
