@@ -61,7 +61,7 @@ function AuthForm({configured,onPreview,recovery,onRecoveryComplete}: {configure
     case 'register': {
      const {data,error}=await authClient.auth.signUp({
       email:normalized,password,
-      options:{emailRedirectTo:window.location.origin+'/'}
+      options:{emailRedirectTo:window.location.origin+(process.env.NEXT_PUBLIC_BASE_PATH||'')+'/'}
      });
      if(error)throw error;
      if(!data.session){setNotice('Nếu email đủ điều kiện đăng ký, hãy mở thư xác minh rồi quay lại đăng nhập.');setScreen('login');setPassword('');}
@@ -69,7 +69,7 @@ function AuthForm({configured,onPreview,recovery,onRecoveryComplete}: {configure
     }
     case 'forgot': {
      const {error}=await authClient.auth.resetPasswordForEmail(normalized,{
-      redirectTo:window.location.origin+'/'
+      redirectTo:window.location.origin+(process.env.NEXT_PUBLIC_BASE_PATH||'')+'/'
      });
      if(error)throw error;
      setNotice('Nếu email tồn tại, hệ thống sẽ gửi hướng dẫn đặt lại mật khẩu. Kiểm tra hộp thư và Spam.');
