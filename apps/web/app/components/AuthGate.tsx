@@ -65,7 +65,7 @@ function AuthForm({configured,onPreview,recovery,onRecoveryComplete}: {configure
       options:{emailRedirectTo:window.location.origin+(process.env.NEXT_PUBLIC_BASE_PATH||'')+'/'}
      });
      if(error)throw error;
-     if(!data.session){setNotice('Nếu email đủ điều kiện đăng ký, hãy mở thư xác minh rồi quay lại đăng nhập.');setScreen('login');setPassword('');}
+     if(!data.session){setNotice('Nếu Supabase đang bật xác minh email, cần xác minh một lần hoặc chủ ứng dụng tắt Confirm email trong Supabase. Thành viên nhóm không phải đăng ký.');setScreen('login');setPassword('');}
      break;
     }
     case 'forgot': {
@@ -118,11 +118,11 @@ function AuthForm({configured,onPreview,recovery,onRecoveryComplete}: {configure
   <div className="authCard">
    <div className="authBrand">🛒 Sổ Chợ Chung</div>
    <h1>{headlines[screen]}</h1>
-   <p className="authSub">Cùng ghi chép đi chợ, chia tiền và quản lý công nợ minh bạch.</p>
+   <p className="authSub">Chỉ một tài khoản chủ quản lý nhóm và công nợ. Thành viên không cần đăng nhập hay xác minh.</p>
    {!configured&&<div className="authWarning" role="status"><b>Chưa kết nối máy chủ tài khoản.</b> Giao diện đăng ký/đăng nhập để kiểm tra. Không tạo tài khoản thật khi chưa cấu hình Supabase.</div>}
    <div className="authTabs">
     <button type="button" className={screen==='login'?'chosen':''} onClick={()=>change('login')}>Đăng nhập</button>
-    <button type="button" className={screen==='register'?'chosen':''} onClick={()=>change('register')}>Đăng ký</button>
+    <button type="button" className={screen==='register'?'chosen':''} onClick={()=>change('register')}>Tạo tài khoản chủ</button>
    </div>
    <form onSubmit={submit}>
     {['login','register','forgot'].includes(screen)&&<label>Email / Gmail
@@ -146,10 +146,10 @@ function AuthForm({configured,onPreview,recovery,onRecoveryComplete}: {configure
     </button>
    </form>
    <div className="authLinks">
-    {screen==='login'&&<><button onClick={()=>change('forgot')}>Quên mật khẩu?</button><button onClick={()=>change('phone')}>Đăng nhập bằng SMS</button><button disabled={busy||!configured} onClick={()=>void resendVerification()}>Gửi lại email xác minh</button></>}
+    {screen==='login'&&<><button onClick={()=>change('forgot')}>Quên mật khẩu?</button><button disabled={busy||!configured} onClick={()=>void resendVerification()}>Gửi lại email xác minh</button></>}
     {screen!=='login'&&<button onClick={()=>change('login')}>Quay về đăng nhập</button>}
    </div>
-   {screen==='phone'&&<p className="authHint">Đăng nhập SMS cần bật nhà cung cấp gửi tin và tính phí SMS ở Supabase.</p>}
+   {screen==='phone'&&<p className="authHint">Chế độ một người không dùng SMS xác minh cho các thành viên.</p>}
    {onPreview&&<button className="soft authPreview" onClick={onPreview}>Vào bản demo không cần tài khoản</button>}
    <p className="authHint">Phiên đăng nhập sẽ được ghi nhớ an toàn theo cơ chế Supabase Auth. Không lưu mật khẩu dạng chữ thường. Dữ liệu thật được lưu và đồng bộ giữa Web và Android qua Supabase, theo quyền của từng nhóm.</p>
   </div>
