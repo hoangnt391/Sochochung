@@ -1,331 +1,331 @@
 'use client';
-import {useCallback,useEffect,useMemo,useRef,useState,type ChangeEvent} from 'react';
+
+import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {authClient} from '../lib/supabase';
-import {compressImage} from '../lib/images';
-import {normalizeVietnamesePhone,isValidEmail} from '../../../packages/core/src/auth';
 import {useAuthIdentity} from './components/AuthGate';
 import {parseQuickEntry} from '../../../packages/core/src/index';
 import {receiptOcrToQuickEntry} from '../../../packages/core/src/ocr';
 import {
- myProfile,saveProfile,findContact,listFriendRequests,listFriends,requestFriend,respondFriend,
- listGroups,createGroup,listMembers,inviteFriend,listGroupInvites,respondGroupInvite,
- listBills,BILL_PAGE_SIZE,quickItems,saveCloudBill,deleteCloudBill,closeMonth,
- listBalances,transfersOf,listPayments,reportPayment,decideCloudPayment,
- uploadBankQr,getBankQr,uploadReceipt,getReceiptUrl,
- type Profile,type Member,type Group,type FriendRequest,type GroupInvite,type CloudBill,type CloudPayment,type Balance
-} from '../../../packages/core/src/cloud';
+ type SoloGroup,type SoloMember,type SoloBill,type SoloBalance,type SoloPayment,type SoloPeriod,
+ SOLO_PAGE_SIZE,validDate,dateBefore,validateDateRange,money,
+ soloGroups,soloCreateGroup,soloDeleteGroup,soloMembers,soloAddMember,soloRenameMember,
+ soloBills,soloSaveBill,soloDeleteBill,soloBalances,soloPayments,soloPay,soloPeriods,soloClose,outstanding
+} from '../../../packages/core/src/solo';
 
-type Tab='home'|'bills'|'new'|'debt'|'friends'|'profile';
-const format=(n:number)=>Number(n).toLocaleString('vi-VN')+'đ';
-const today=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');};
-const initialRaw='';
-const tabs:[Tab,string][]=[['home','⌂ Trang chủ'],['bills','▤ Hóa đơn'],['new','＋ Thêm bill'],['debt','⇄ Công nợ'],['friends','♧ Bạn bè & Nhóm'],['profile','⚙ Cá nhân']];
+type Tab='home'|'bills'|'new'|'debt'|'groups';
+const tabs:[Tab,string][]=[
+ ['home','⌂ Tổng quan'],['bills','▤ Hóa đơn'],['new','＋ Thêm đơn'],['debt','⇄ Công nợ'],['groups','♧ Nhóm & Thành viên']
+];
+const localDate=()=>{
+ const d=new Date();
+ return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
+};
+const startMonth=()=>localDate().slice(0,7)+'-01';
+type Preview={start:string;end:string;opening:SoloBalance[];ending:SoloBalance[]};
 export default function Home(){
  const {userId,email,logout}=useAuthIdentity();
  const client=authClient!;
  const [tab,setTab]=useState<Tab>('home');
- const [groups,setGroups]=useState<Group[]>([]);
+ const [groups,setGroups]=useState<SoloGroup[]>([]);
  const [groupId,setGroupId]=useState('');
- const [members,setMembers]=useState<Member[]>([]);
- const [bills,setBills]=useState<CloudBill[]>([]);
- const [billPage,setBillPage]=useState(0);
- const [hasMoreBills,setHasMoreBills]=useState(false);
- const lastLedgerRequest=useRef(0);
- const [balances,setBalances]=useState<Balance[]>([]);
- const [payments,setPayments]=useState<CloudPayment[]>([]);
- const [friends,setFriends]=useState<Member[]>([]);
- const [friendRequests,setFriendRequests]=useState<FriendRequest[]>([]);
- const [groupInvites,setGroupInvites]=useState<GroupInvite[]>([]);
- const [profile,setProfile]=useState<Profile|null>(null);
- const [newGroup,setNewGroup]=useState('');
- const [search,setSearch]=useState('');
- const [found,setFound]=useState<{id:string;display_name:string}[]>([]);
- const [selectedBill,setSelectedBill]=useState<string|null>(null);
- const [editId,setEditId]=useState<string|null>(null);
- const [shop,setShop]=useState('');
- const [date,setDate]=useState(today());
- const [raw,setRaw]=useState(initialRaw);
- const [note,setNote]=useState('');
- const [shareWith,setShareWith]=useState<string[]>([]);
+ const [members,setMembers]=useState<SoloMember[]>([]);
+ const [bills,setBills]=useState<SoloBill[]>([]);
+ const [hasMore,setHasMore]=useState(false);
+ const [balances,setBalances]=useState<SoloBalance[]>([]);
+ const [payments,setPayments]=useState<SoloPayment[]>([]);
+ const [periods,setPeriods]=useState<SoloPeriod[]>([]);
+ const [loaded,setLoaded]=useState(false);
+ const [working,setWorking]=useState(false);
  const [scanning,setScanning]=useState(false);
- const [filter,setFilter]=useState<'all'|'day'|'month'>('all');
- const [payTo,setPayTo]=useState('');
- const [payMoney,setPayMoney]=useState('');
- const [paymentProof,setPaymentProof]=useState<File|null>(null);
- const [paymentMode,setPaymentMode]=useState<'bank'|'cash'>('bank');
- const [confirmation,setConfirmation]=useState<Record<string,string>>({});
- const [bankQr,setBankQr]=useState<{url:string;bankName:string;holderName:string}|null>(null);
- const [qrFile,setQrFile]=useState<File|null>(null);
- const [bankName,setBankName]=useState('');
- const [bankHolder,setBankHolder]=useState('');
- const [name,setName]=useState('');
- const [discoverable,setDiscoverable]=useState(false);
- const [contactPhone,setContactPhone]=useState('');
- const [phoneOtp,setPhoneOtp]=useState('');
- const [newEmail,setNewEmail]=useState('');
- const [phoneVerified,setPhoneVerified]=useState(false);
- const [loading,setLoading]=useState(false);
- const [busy,setBusy]=useState(false);
  const [message,setMessage]=useState('');
- const [issue,setIssue]=useState(false);
+ const [error,setError]=useState(false);
+ const [groupName,setGroupName]=useState('');
+ const [memberName,setMemberName]=useState('');
+ const [page,setPage]=useState(0);
+ const [filterFrom,setFilterFrom]=useState('');
+ const [filterTo,setFilterTo]=useState('');
+ const [queryFrom,setQueryFrom]=useState('');
+ const [queryTo,setQueryTo]=useState('');
+ const [selectedBill,setSelectedBill]=useState<string|null>(null);
+ const [billId,setBillId]=useState<string|null>(null);
+ const [payer,setPayer]=useState('');
+ const [participants,setParticipants]=useState<string[]>([]);
+ const [date,setDate]=useState(localDate());
+ const [shop,setShop]=useState('');
+ const [raw,setRaw]=useState('');
+ const [note,setNote]=useState('');
+ const [sender,setSender]=useState('');
+ const [receiver,setReceiver]=useState('');
+ const [amount,setAmount]=useState('');
+ const [paidDate,setPaidDate]=useState(localDate());
+ const [method,setMethod]=useState<'cash'|'bank'>('cash');
+ const [paymentNote,setPaymentNote]=useState('');
+ const [rangeStart,setRangeStart]=useState(startMonth());
+ const [rangeEnd,setRangeEnd]=useState(localDate());
+ const [preview,setPreview]=useState<Preview|null>(null);
+ const requestRef=useRef(0);
  const active=groups.find(g=>g.id===groupId);
- const isOwner=active?.owner_id===userId;
- const memberName=(id:string)=>members.find(m=>m.user_id===id)?.name||friends.find(m=>m.user_id===id)?.name||id.slice(0,8);
+ const names=useCallback((id:string)=>members.find(m=>m.id===id)?.name||id.slice(0,8),[members]);
+ const bMap=useMemo(()=>new Map(balances.map(b=>[b.member_id,Number(b.balance_vnd)])),[balances]);
+ const totals=outstanding(balances);
  const parsed=useMemo(()=>parseQuickEntry(raw),[raw]);
- const parsedTotal=parsed.reduce((n,x)=>n+(x.amount??0),0);
- const visibleBills=bills.filter(b=>filter==='all'||filter==='day'&&b.purchased_at===today()||filter==='month'&&b.purchased_at.slice(0,7)===today().slice(0,7));
- const balancesMap=new Map(balances.map(x=>[x.user_id,Number(x.balance_vnd)]));
- const suggested=transfersOf(balances);
- const due=suggested.filter(x=>x.from===userId);
- const openPayment=due.find(x=>x.to===payTo)||due[0];
- const hasGroup=Boolean(groupId);
- const messageBox=(text:string,error=false)=>{setMessage(text);setIssue(error);};
- const run=async(task:()=>Promise<void>,success?:string)=>{
-  if(busy)return;
-  setBusy(true);messageBox('');
-  try{await task();if(success)messageBox(success);}
-  catch(e){messageBox(e instanceof Error?e.message:'Không thực hiện được, vui lòng thử lại.',true);}
-  finally{setBusy(false);}
+ const total=parsed.reduce((sum,i)=>sum+(i.amount||0),0);
+ const show=(text:string,bad=false)=>{setMessage(text);setError(bad);};
+ const run=async(fn:()=>Promise<void>,success='')=>{
+  if(working)return;
+  setWorking(true);show('');
+  try{await fn();if(success)show(success);}
+  catch(e){const t=e instanceof Error?e.message:'Có lỗi xảy ra';show(t.includes('solo_')||t.includes('schema cache')||t.includes('Could not find the table')||t.includes('PGRST')?'Cơ sở dữ liệu chưa nâng cấp lên chế độ một người. Cần chạy migration 005 trong Supabase. Chi tiết: '+t:t,true);}
+  finally{setWorking(false);}
  };
- const refreshPeople=useCallback(async()=>{
-  const [g,f,r,inv]=await Promise.all([listGroups(client),listFriends(client,userId),listFriendRequests(client),listGroupInvites(client,userId)]);
-  setGroups(g);setFriends(f);setFriendRequests(r);setGroupInvites(inv);
-  setGroupId(previous=>g.some(x=>x.id===previous)?previous:(g[0]?.id||''));
- },[client,userId]);
- const refreshLedger=useCallback(async(id:string)=>{
+ const refreshGroups=useCallback(async()=>{
+  const gs=await soloGroups(client);
+  setGroups(gs);
+  setGroupId(previous=>gs.some(g=>g.id===previous)?previous:(gs[0]?.id||''));
+ },[client]);
+ const refresh=useCallback(async(id:string,pg=page,from=queryFrom,to=queryTo)=>{
   if(!id)return;
-  const request=++lastLedgerRequest.current;
-  const [m,b,bal,p]=await Promise.all([listMembers(client,id),listBills(client,id,billPage,filter,today()),listBalances(client,id),listPayments(client,id)]);
-  if(request!==lastLedgerRequest.current)return; // Avoid stale async responses after group/page changes.
-  setMembers(m);setBills(b.slice(0,BILL_PAGE_SIZE));setHasMoreBills(b.length>BILL_PAGE_SIZE);setBalances(bal);setPayments(p);
- },[client,billPage,filter]);
- useEffect(()=>{let active=true;(async()=>{
-  try{
-   const [p,g,f,r,inv]=await Promise.all([myProfile(client,userId),listGroups(client),listFriends(client,userId),listFriendRequests(client),listGroupInvites(client,userId)]);
-   if(!active)return;setProfile(p);setName(p.display_name);setDiscoverable(p.discoverable);
-   setGroups(g);setFriends(f);setFriendRequests(r);setGroupInvites(inv);setGroupId(g[0]?.id||'');
-   const {data:authUser}=await client.auth.getUser();
-   if(active&&authUser.user){
-     setContactPhone(authUser.user.phone||'');
-     setPhoneVerified(Boolean(authUser.user.phone_confirmed_at));
-   }
-  }catch(e){if(active)messageBox(e instanceof Error?e.message:'Không tải được tài khoản',true);}
-  finally{if(active)setLoading(false);}
- })();return()=>{active=false;};},[client,userId]);
+  const ticket=++requestRef.current;
+  const [m,b,bal,p,closed]=await Promise.all([
+   soloMembers(client,id),soloBills(client,id,pg,from||undefined,to||undefined),
+   soloBalances(client,id),soloPayments(client,id),soloPeriods(client,id)
+  ]);
+  if(ticket!==requestRef.current)return;
+  setMembers(m);setBills(b.rows);setHasMore(b.hasMore);
+  setBalances(bal);setPayments(p);setPeriods(closed);
+ },[client,page,queryFrom,queryTo]);
  useEffect(()=>{
-  if(!groupId){lastLedgerRequest.current++;setBills([]);setBalances([]);setPayments([]);setMembers([]);setHasMoreBills(false);return;}
-  let mounted=true;
-  refreshLedger(groupId).catch(e=>{if(mounted)messageBox(e instanceof Error?e.message:'Không tải được nhóm',true);});
-  // Realtime, with a fallback refresh on reconnect in case a device missed events.
-  let debounce:ReturnType<typeof setTimeout>|undefined;
-  const schedule=()=>{if(debounce)clearTimeout(debounce);debounce=setTimeout(()=>{void refreshLedger(groupId).catch(()=>{});},750);};
-  const ch=client.channel('group-'+groupId)
-   .on('postgres_changes',{event:'*',schema:'public',table:'bills',filter:'group_id=eq.'+groupId},schedule)
-   .on('postgres_changes',{event:'*',schema:'public',table:'payments',filter:'group_id=eq.'+groupId},schedule)
-   .on('postgres_changes',{event:'*',schema:'public',table:'group_members',filter:'group_id=eq.'+groupId},schedule)
-   .subscribe();
-  const onOnline=()=>schedule();
-  const onVisible=()=>{if(!document.hidden)schedule();};
-  window.addEventListener('online',onOnline);
-  document.addEventListener('visibilitychange',onVisible);
-  const ticker=window.setInterval(()=>{if(!document.hidden)schedule();},120000);
-  return()=>{mounted=false;if(debounce)clearTimeout(debounce);window.removeEventListener('online',onOnline);document.removeEventListener('visibilitychange',onVisible);window.clearInterval(ticker);void client.removeChannel(ch);};
- },[client,groupId,refreshLedger]);
- useEffect(()=>{const receiver=payTo||due[0]?.to;if(!receiver){setBankQr(null);return;}let mounted=true;
-  getBankQr(client,receiver).then(x=>{if(mounted)setBankQr(x);}).catch(()=>{if(mounted)setBankQr(null);});
-  return()=>{mounted=false;};
- },[client,payTo,groupId,balances]);
- const changeTab=(next:Tab)=>{if(next==='home')setBillPage(0);setTab(next);messageBox('');};
- const clearBill=()=>{setEditId(null);setShop('');setDate(today());setNote('');setRaw('');setShareWith([]);changeTab('new');};
- const editBill=(b:CloudBill)=>{
-  if(!isOwner){messageBox('Chỉ trưởng nhóm được sửa bill.',true);return;}
-  setEditId(b.id);setShop(b.shop);setDate(b.purchased_at);setNote(b.note);
-  setRaw(b.bill_items.map(x=>x.name+' '+x.unit_price_vnd+'đ').join('\n'));
-  setShareWith(b.bill_shares.map(x=>x.user_id));changeTab('new');
+  refreshGroups().catch(e=>show(e instanceof Error?e.message:'Không kết nối được Supabase',true))
+  .finally(()=>setLoaded(true));
+ },[refreshGroups]);
+ useEffect(()=>{
+  if(!groupId){requestRef.current++;setMembers([]);setBills([]);setBalances([]);setPayments([]);setPeriods([]);setPreview(null);return;}
+  refresh(groupId).catch(e=>show(e instanceof Error?e.message:'Không tải được dữ liệu. Hãy kiểm tra migration 005.',true));
+ },[groupId,refresh]);
+ const selectGroup=(id:string)=>{setPage(0);setSelectedBill(null);setPreview(null);setGroupId(id);};
+ const newBill=()=>{setBillId(null);setRaw('');setShop('');setNote('');setDate(localDate());setPayer(members[0]?.id||'');setParticipants(members.map(m=>m.id));setTab('new');};
+ const editBill=(bill:SoloBill)=>{
+  setBillId(bill.id);setRaw(bill.solo_bill_items.map(i=>i.name+' '+i.quantity*i.unit_price_vnd+'đ').join('\n'));
+  setShop(bill.shop);setNote(bill.note);setDate(bill.purchased_at);setPayer(bill.payer_id);
+  setParticipants(bill.solo_bill_shares.map(s=>s.member_id));setTab('new');
  };
  const scanReceipt=async(file:File|null)=>{
-  if(!file)return;
-  if(busy||scanning)return;
-  if(!file.type.startsWith('image/')||file.size>20_000_000){messageBox('Chọn ảnh JPEG/PNG nhỏ hơn 20 MB.',true);return;}
-  setScanning(true);messageBox('');
+  if(!file||scanning)return;
+  if(!file.type.startsWith('image/')){show('Chỉ hỗ trợ ảnh.',true);return;}
+  setScanning(true);
   let worker:import('tesseract.js').Worker|null=null;
   try{
-   // Runs OCR in the browser. Only OCR language/model assets are downloaded, not the photo.
    const {createWorker}=await import('tesseract.js');
    worker=await createWorker('vie+eng',1,{cacheMethod:'none'});
-   const result=await worker.recognize(file);
-   const extracted=receiptOcrToQuickEntry(result.data.text);
-   if(!extracted)throw new Error('Không nhận dạng được tên món và giá tiền. Hãy chụp rõ hơn hoặc nhập tay.');
-   setRaw(previous=>previous.trim()?previous.trim()+'\n'+extracted:extracted);
-   setTab('new');messageBox('Đã quét xong. Ảnh không được lưu; hãy kiểm tra tên món và số tiền trước khi lưu.');
-  }catch(e){messageBox(e instanceof Error?e.message:'Không quét được ảnh.',true);}
+   const scanned=await worker.recognize(file);
+   const extracted=receiptOcrToQuickEntry(scanned.data.text);
+   if(!extracted)throw Error('Không tìm thấy tên món và giá. Hãy nhập tay hoặc chụp rõ hơn.');
+   setRaw(old=>old.trim()?old.trim()+'\n'+extracted:extracted);
+   show('Đã nhận dạng. Ảnh không tải lên máy chủ. Kiểm tra lại từng dòng trước khi lưu.');
+  }catch(e){show(e instanceof Error?e.message:'Không đọc được hóa đơn',true);}
   finally{if(worker)await worker.terminate();setScanning(false);}
  };
- const saveBill=()=>void run(async()=>{
-  if(!active)throw Error('Hãy tạo/chọn một nhóm.');
-  quickItems(raw);
-  // Only text, prices and shares are stored; never upload the photographed receipt.
-  await saveCloudBill(client,{groupId,raw,participants:shareWith,shop,note,date,id:editId||undefined});
-  await refreshLedger(groupId);setEditId(null);setTab('bills');
- },editId?'Đã cập nhật bill và tính lại công nợ.':'Đã lưu bill lên máy chủ.');
- const confirmPayment=(id:string,amount:number)=>void run(async()=>{
-  await decideCloudPayment(client,id,amount);await refreshLedger(groupId);
- },'Đã xác nhận. Công nợ cập nhật trên mọi thiết bị.');
- const doFind=()=>void run(async()=>{setFound(await findContact(client,search));});
- const doCreateGroup=()=>void run(async()=>{
-  const id=await createGroup(client,newGroup);setNewGroup('');await refreshPeople();setGroupId(id);
- },'Đã tạo nhóm thành công.');
- const uploadQr=()=>void run(async()=>{
-  if(!qrFile)throw Error('Hãy chọn ảnh QR ngân hàng.');
-  await uploadBankQr(client,userId,await compressImage(qrFile),'jpg',bankName,bankHolder);
-  setQrFile(null);
- },'Mã QR ngân hàng đã được lưu lên bộ nhớ riêng tư.');
- const selectedGroupName=active?.name||'Chưa có nhóm';
- const totalPaid=bills.reduce((sum,b)=>sum+Number(b.total_vnd),0);
- const rows=(left:string,right:string,highlight=false)=><div className="line"><span>{left}</span><b className={highlight?'positive':''}>{right}</b></div>;
+ const refreshAfter=async()=>{await refreshGroups();if(groupId)await refresh(groupId);};
+ const submitBill=()=>void run(async()=>{
+  if(!groupId)throw Error('Hãy tạo nhóm trước');
+  const result=await soloSaveBill(client,{groupId,payerId:payer,participants,raw,date,shop,note,id:billId||undefined});
+  setBillId(null);setSelectedBill(result);setTab('bills');setPage(0);
+  await refresh(groupId,0);
+ },'Hóa đơn đã lưu. Công nợ cập nhật tự động.');
+ const recordPayment=()=>void run(async()=>{
+  const n=Number(amount.replace(/[\s.,]/g,''));
+  await soloPay(client,{groupId,senderId:sender,receiverId:receiver,amount:n,date:paidDate,method,note:paymentNote});
+  setAmount('');setPaymentNote('');await refresh(groupId);
+ },'Đã ghi thanh toán. Nếu trả thiếu, số nợ còn lại được cộng dồn sang kỳ sau.');
+ const seePeriod=async()=>{
+  if(!groupId)return;
+  validateDateRange(rangeStart,rangeEnd);
+  const [opening,ending]=await Promise.all([
+   soloBalances(client,groupId,dateBefore(rangeStart)),soloBalances(client,groupId,rangeEnd)
+  ]);
+  setPreview({start:rangeStart,end:rangeEnd,opening,ending});
+ };
+ const previewMap=new Map(preview?.opening.map(b=>[b.member_id,Number(b.balance_vnd)])||[]);
+ const previewEnd=new Map(preview?.ending.map(b=>[b.member_id,Number(b.balance_vnd)])||[]);
+ const closePeriod=()=>void run(async()=>{
+  validateDateRange(rangeStart,rangeEnd);
+  if(!window.confirm('Chốt công nợ từ '+rangeStart+' đến '+rangeEnd+'? Hóa đơn và thanh toán trước ngày chốt sẽ bị khóa. Nợ chưa trả vẫn chuyển sang kỳ sau.'))return;
+  await soloClose(client,groupId,rangeStart,rangeEnd);
+  await refresh(groupId);await seePeriod();
+ },'Đã chốt kỳ. Nợ chưa trả vẫn giữ nguyên.');
+ const inputDate=(label:string,value:string,set:(v:string)=>void)=><label>{label}<input type="date" value={value} onChange={e=>set(e.target.value)}/></label>;
+ const title=tabs.find(t=>t[0]===tab)?.[1];
+ const debtors=balances.filter(b=>Number(b.balance_vnd)<0);
+ const creditors=balances.filter(b=>Number(b.balance_vnd)>0);
  return <main className="shell">
-  <aside className="sidebar"><div className="logo">🛒 Sổ Chợ Chung</div><p className="sideline">Tài khoản trực tuyến</p>
-   <nav aria-label="Điều hướng">{tabs.map(([key,label])=><button className={'navItem '+(tab===key?'active':'')} key={key} onClick={()=>key==='new'?clearBill():changeTab(key)}>{label}</button>)}</nav>
-   <div className="sidefoot">{email}<div>Nhóm: <b>{selectedGroupName}</b></div></div>
+  <aside className="sidebar">
+   <div className="logo">🛒 Sổ Chợ Chung</div>
+   <p className="sideline">Sổ riêng tư · Một người quản lý</p>
+   <nav>{tabs.map(([t,label])=><button className={'navItem '+(t===tab?'active':'')} key={t} onClick={()=>{if(t==='new')newBill();else setTab(t);}}>{label}</button>)}</nav>
+   <div className="sidefoot">{email||userId.slice(0,8)}<div>Nhóm: <b>{active?.name||'Chưa có'}</b></div><button className="soft" onClick={()=>void logout()}>Đăng xuất</button></div>
   </aside>
   <div className="workspace">
-  <header className="topbar"><div><div className="breadcrumbs">Sổ Chợ Chung / {selectedGroupName}</div><h1>{tabs.find(x=>x[0]===tab)?.[1]}</h1></div>
-   <button className="round" onClick={()=>changeTab('profile')} aria-label="Trang cá nhân">{(profile?.display_name||'T').slice(0,1)}</button></header>
-  <div className="content">
-   {message&&<div role={issue?'alert':'status'} className={'alert '+(issue?'authError':'authSuccess')}>{message}<button onClick={()=>messageBox('')}>×</button></div>}
-   {loading&&<p>Đang tải dữ liệu từ máy chủ...</p>}
-   <div className="toolbar"><label className="smallLabel">Nhóm đang xem
-    <select className="groupSelect" value={groupId} onChange={e=>{setBillPage(0);setGroupId(e.target.value);}}>
-     <option value="">Chọn nhóm</option>{groups.map(g=><option key={g.id} value={g.id}>{g.name}</option>)}
-    </select></label>
-    <button className="soft" onClick={()=>void refreshLedger(groupId)}>↻ Cập nhật</button>
-   </div>
-   {!hasGroup&&tab!=='friends'&&tab!=='profile'&&<section className="panel">
-     <h2>Bắt đầu sử dụng</h2><p>Bạn chưa có nhóm. Hãy tạo nhóm hoặc chấp nhận lời mời để ghi hóa đơn thật.</p>
-     <button className="primary" onClick={()=>changeTab('friends')}>Tạo nhóm / xem lời mời</button></section>}
-   {tab==='home'&&hasGroup&&<>
-    <section className="hero"><div>Chi của các hóa đơn đang hiển thị</div><strong>{format(totalPaid)}</strong>
-      <div className="heroGrid"><div>Số hóa đơn đã tải<b>{bills.length}</b></div><div>Số dư của bạn<b>{format(Math.abs(balancesMap.get(userId)||0))} {(balancesMap.get(userId)||0)>=0?'được nhận':'cần trả'}</b></div></div>
-    </section><div className="actions"><button className="primary" onClick={clearBill}>＋ Thêm bill</button><button className="soft" onClick={()=>changeTab('debt')}>Xem công nợ</button></div>
-    <h2>Hóa đơn gần đây</h2>{bills.slice(0,5).map(b=><button className="billcard" key={b.id} onClick={()=>{setSelectedBill(b.id);changeTab('bills');}}><span><b>{b.shop||'Đi chợ'}</b><small>{b.purchased_at} · {memberName(b.payer_id)}</small></span><strong>{format(Number(b.total_vnd))}</strong></button>)}
-    {!bills.length&&<p className="hint">Chưa có hóa đơn. Nhập các khoản mua đầu tiên để bắt đầu cộng dồn công nợ.</p>}
-   </>}
-   {tab==='bills'&&hasGroup&&<>
-    <div className="toolbar"><div className="chips">{(['all','day','month'] as const).map((value,i)=><button key={value} className={'chip '+(filter===value?'selected':'')} onClick={()=>{setBillPage(0);setFilter(value);}}>{['Tất cả','Hôm nay','Tháng này'][i]}</button>)}</div><button className="primary" onClick={clearBill}>＋ Thêm bill</button></div>
-    <div className="stat">Tổng bill của trang đang xem <strong>{format(visibleBills.reduce((s,b)=>s+Number(b.total_vnd),0))}</strong> · {visibleBills.length} bill · Trang {billPage+1}</div>
-    <div className="tablewrap"><table><thead><tr><th>Ngày mua</th><th>Cửa hàng</th><th>Người ứng</th><th>Người chia</th><th className="right">Tổng tiền</th></tr></thead><tbody>
-    {visibleBills.map(b=><tr key={b.id} className="clickrow" onClick={()=>setSelectedBill(selectedBill===b.id?null:b.id)}><td>{b.purchased_at}</td><td>{b.shop||'Đi chợ'}</td><td>{memberName(b.payer_id)}</td><td>{b.bill_shares.map(x=>memberName(x.user_id)).join(', ')}</td><td className="right"><b>{format(Number(b.total_vnd))}</b></td></tr>)}
-    </tbody></table></div>
-    <div className="actions" aria-label="Phân trang hóa đơn">
-      <button className="soft" disabled={billPage===0} onClick={()=>setBillPage(p=>Math.max(0,p-1))}>← Trang trước</button>
-      <span>Trang {billPage+1} · {BILL_PAGE_SIZE} hóa đơn/trang</span>
-      <button className="soft" disabled={!hasMoreBills} onClick={()=>setBillPage(p=>p+1)}>Trang sau →</button>
-    </div>
-    {visibleBills.filter(b=>b.id===selectedBill).map(b=><section key={b.id} className="panel"><h2>Chi tiết bill</h2>
-     {b.bill_items.map(i=><div key={i.id}>{rows(i.name+' × '+i.quantity,format(i.quantity*Number(i.unit_price_vnd)))}</div>)}
-     {rows('TỔNG',format(Number(b.total_vnd)),true)}
-     {b.bill_shares.map(x=><div key={x.user_id}>{rows('Chia cho '+memberName(x.user_id),format(Number(x.amount_vnd)))}</div>)}
-     {b.note&&<p>Ghi chú: {b.note}</p>}
-     {b.receipt_path&&<button className="soft" onClick={()=>void run(async()=>{window.open(await getReceiptUrl(client,b.receipt_path!), '_blank','noopener,noreferrer');})}>Xem ảnh hóa đơn</button>}
-     {isOwner&&<div className="actions"><button className="soft" onClick={()=>editBill(b)}>Sửa bill</button><button className="danger" onClick={()=>{if(window.confirm('Xóa bill này khỏi sổ công nợ?'))void run(async()=>{await deleteCloudBill(client,b.id);await refreshLedger(groupId);setSelectedBill(null);},'Đã xóa bill, giữ lịch sử kiểm toán.');}}>Xóa bill</button></div>}
-    </section>)}
-   </>}
-   {tab==='new'&&hasGroup&&<div className="editor">
-    <section className="panel"><h2>{editId?'Sửa bill (trưởng nhóm)':'Thêm hóa đơn mới'}</h2><p className="hint">Người thêm bill tự động là người ứng tiền. Không bắt buộc tích chính người mua vào danh sách chia.</p>
-     <div className="grid2"><label>Cửa hàng<input value={shop} onChange={e=>setShop(e.target.value)} placeholder="VD: Chợ sáng"/></label>
-      <label>Ngày mua<input type="date" value={date} onChange={e=>setDate(e.target.value)}/></label></div>
-     <label>Nhập nhanh nhiều dòng<textarea rows={8} value={raw} onChange={e=>setRaw(e.target.value)} placeholder={'60k chả\n35k trứng\nBánh cuốn + mì tôm 100k a Hội'}/></label>
-     <label>Ghi chú<textarea rows={3} value={note} onChange={e=>setNote(e.target.value)}/></label>
-     <label>📷 Chụp hóa đơn, nhận dạng chữ (không lưu ảnh)
-       <input type="file" accept="image/*" capture="environment" disabled={scanning} onChange={e=>{const file=e.target.files?.[0]||null;e.target.value='';void scanReceipt(file);}}/>
+   <header className="topbar"><div><div className="breadcrumbs">Sổ Chợ Chung / {active?.name||'Tạo nhóm'}</div><h1>{title}</h1></div>
+    <button className="round" aria-label="Đăng xuất" onClick={()=>void logout()}>↪</button></header>
+   <div className="content">
+    {message&&<div role={error?'alert':'status'} className={'alert '+(error?'authError':'authSuccess')}>{message}<button onClick={()=>show('')}>×</button></div>}
+    {!loaded&&<p className="hint">Đang tải sổ...</p>}
+    <div className="toolbar">
+     <label className="smallLabel">Nhóm đang quản lý
+      <select className="groupSelect" value={groupId} onChange={e=>selectGroup(e.target.value)}>
+       <option value="">Chọn nhóm</option>{groups.map(g=><option value={g.id} key={g.id}>{g.name}</option>)}
+      </select>
      </label>
-     <p className="hint">{scanning?'Đang nhận dạng chữ ngay trên thiết bị…':'Chụp trực tiếp bằng camera sau hoặc chọn ảnh trên máy tính. Chỉ tên món và số tiền được đưa vào form để duyệt; không tải ảnh hóa đơn lên máy chủ.'}</p>
-     <h2>Những người chịu tiền</h2>
-     <div className="checkboxes">{members.map(m=><label key={m.user_id}><input type="checkbox" checked={shareWith.includes(m.user_id)} onChange={e=>setShareWith(prev=>e.target.checked?[...prev,m.user_id]:prev.filter(id=>id!==m.user_id))}/>{m.name}{m.user_id===userId?' (bạn)':''}</label>)}</div>
-    </section><section className="panel"><h2>Kiểm tra trước khi lưu</h2>
-      {parsed.map((x,i)=><div className="line" key={i}><span>{x.name||'Thiếu tên'}</span><strong>{x.amount===null?'Chưa nhận dạng':format(x.amount)}</strong></div>)}
-      {rows('Tổng bill',format(parsedTotal),true)}
-      <p className="hint">Số người được chọn: {shareWith.length}. Phần dư được chia chính xác đến 1đ.</p>
-      <button className="primary full" disabled={busy||!shareWith.length||!parsed.length||parsed.some(x=>x.amount===null)} onClick={saveBill}>{busy?'Đang lưu...':editId?'Lưu chỉnh sửa':'Lưu bill lên máy chủ'}</button>
-    </section></div>}
-   {tab==='debt'&&hasGroup&&<>
-    <section className="hero"><div>Số dư công nợ của bạn · Cộng dồn không giới hạn tháng</div>
-     <strong>{format(Math.abs(balancesMap.get(userId)||0))}</strong><div>{(balancesMap.get(userId)||0)<0?'Bạn cần thanh toán':(balancesMap.get(userId)||0)>0?'Bạn được nhận lại':'Đã hết nợ'}</div>
-    </section><div className="splitCols"><section><h2>Công nợ từng người</h2><div className="panel">{balances.map(b=><div key={b.user_id}>{rows(memberName(b.user_id),(Number(b.balance_vnd)>=0?'+':'−')+format(Math.abs(Number(b.balance_vnd))))}</div>)}</div>
-      <h2>Đề xuất bù trừ</h2>{suggested.map((x,i)=><div className="billcard" key={i}>{memberName(x.from)+' → '+memberName(x.to)}<b>{format(x.amount)}</b></div>)}</section>
-      <section><h2>Báo đã thanh toán</h2><div className="panel">{due.length?
-       <><label>Người nhận<select value={payTo||due[0].to} onChange={e=>{setPayTo(e.target.value);setBankQr(null);}}>{due.map(x=><option key={x.to} value={x.to}>{memberName(x.to)} · {format(x.amount)}</option>)}</select></label>
-        <div className="chips"><button className={'chip '+(paymentMode==='bank'?'selected':'')} onClick={()=>setPaymentMode('bank')}>Chuyển khoản</button><button className={'chip '+(paymentMode==='cash'?'selected':'')} onClick={()=>setPaymentMode('cash')}>Tiền mặt</button></div>
-        {paymentMode==='bank'&&(bankQr?<><img className="qr" src={bankQr.url} alt="Mã QR nhận chuyển khoản"/><p>{bankQr.bankName} · {bankQr.holderName}</p></>:<p className="hint">Người nhận chưa thiết lập QR ngân hàng, hoặc QR đang được tải. Không tự tạo mã QR.</p>)}
-        <label>Số tiền (đ, để trống = toàn bộ)<input inputMode="numeric" value={payMoney} onChange={e=>setPayMoney(e.target.value)} placeholder={String(openPayment?.amount||0)}/></label>
-        <button className="primary full" disabled={busy} onClick={()=>void run(async()=>{
-         if(!openPayment)throw Error('Không có khoản nợ.');
-         const money=payMoney.trim()?Number(payMoney.replace(/[.,\s]/g,'')):openPayment.amount;
-         const proof=paymentProof?await uploadReceipt(client,groupId,userId,await compressImage(paymentProof),'jpg'):null;
-         await reportPayment(client,groupId,openPayment.to,money,paymentMode,proof);
-         setPayMoney('');setPaymentProof(null);await refreshLedger(groupId);
-        },'Đã gửi thông báo. Chỉ khi bên nhận xác thực thì công nợ mới giảm.')}>Báo đã trả tiền</button></>:<p className="hint">Hiện bạn không còn khoản phải trả.</p>}</div>
-       <h2>Chờ bạn xác nhận tiền đã nhận</h2>
-       {payments.filter(p=>p.receiver_id===userId&&p.status==='pending').map(p=><div className="panel" key={p.id}>
-        {rows('Từ '+memberName(p.sender_id),format(Number(p.amount_vnd)))}
-        {p.proof_path&&<button className="soft" onClick={()=>void run(async()=>{window.open(await getReceiptUrl(client,p.proof_path!), '_blank','noopener,noreferrer');})}>Xem chứng từ chuyển khoản</button>}
-        <label>Thực nhận (có thể trả một phần)<input type="number" min={0} max={Number(p.amount_vnd)} value={confirmation[p.id]??String(p.amount_vnd)} onChange={e=>setConfirmation(prev=>({...prev,[p.id]:e.target.value}))}/></label>
-        <div className="actions"><button className="primary" onClick={()=>confirmPayment(p.id,Number(confirmation[p.id]??p.amount_vnd))}>Đã nhận</button><button className="danger" onClick={()=>confirmPayment(p.id,0)}>Từ chối</button></div></div>)}
-       {payments.filter(p=>p.sender_id===userId&&p.status==='pending').map(p=><p className="hint" key={p.id}>⏳ Chờ {memberName(p.receiver_id)} xác nhận {format(Number(p.amount_vnd))}</p>)}</section></div>
-    <h2>Lịch sử thanh toán</h2><div className="tablewrap"><table><thead><tr><th>Người trả</th><th>Người nhận</th><th>Hình thức</th><th>Trạng thái</th><th className="right">Đã xác nhận</th></tr></thead><tbody>
-     {payments.map(p=><tr key={p.id}><td>{memberName(p.sender_id)}</td><td>{memberName(p.receiver_id)}</td><td>{p.method==='bank'?'Chuyển khoản':'Tiền mặt'}</td><td>{p.status==='pending'?'Chờ xác nhận':p.status==='confirmed'?'Đã nhận':'Từ chối'}</td><td className="right">{format(Number(p.confirmed_vnd))}</td></tr>)}</tbody></table></div>
-   </>}
-   {tab==='friends'&&<>
-    <h2>Tạo nhóm đi chợ</h2><div className="panel"><label>Tên nhóm<input value={newGroup} maxLength={100} onChange={e=>setNewGroup(e.target.value)} placeholder="Nhóm nhà chung"/></label>
-     <button className="primary" disabled={busy||!newGroup.trim()} onClick={doCreateGroup}>Tạo nhóm</button></div>
-    <h2>Nhóm của bạn</h2><div className="members">{groups.map(g=><button className={'chip '+(groupId===g.id?'selected':'')} key={g.id} onClick={()=>setGroupId(g.id)}>{g.name}{g.owner_id===userId?' · Trưởng nhóm':''}</button>)}</div>
-    <h2>Tìm bạn bằng Gmail / số điện thoại đã xác minh</h2><div className="panel"><label>Email hoặc số điện thoại<input value={search} onChange={e=>setSearch(e.target.value)} placeholder="example@gmail.com hoặc +849xxxxxxx"/></label>
-     <button className="primary" disabled={!search.trim()||busy} onClick={doFind}>Tìm tài khoản</button>
-     {found.map(f=><div key={f.id} className="line"><span>{f.display_name}</span><button className="soft" onClick={()=>void run(async()=>{await requestFriend(client,f.id);await refreshPeople();},'Đã gửi lời mời kết bạn.')}>Kết bạn</button></div>)}</div>
-    <h2>Lời mời kết bạn</h2>{friendRequests.filter(f=>f.status==='pending'&&f.receiver_id===userId).map(f=><div className="billcard" key={f.id}><span>Yêu cầu từ {f.sender_id.slice(0,8)}…</span><div className="actions"><button className="primary" onClick={()=>void run(async()=>{await respondFriend(client,f.id,true);await refreshPeople();},'Đã kết bạn.')}>Đồng ý</button><button className="danger" onClick={()=>void run(async()=>{await respondFriend(client,f.id,false);await refreshPeople();})}>Từ chối</button></div></div>)}
-    <h2>Bạn bè</h2>{friends.map(f=><div className="billcard" key={f.user_id}><span>{f.name}</span>{active&&isOwner&&!members.some(m=>m.user_id===f.user_id)&&<button className="soft" onClick={()=>void run(async()=>{await inviteFriend(client,groupId,f.user_id);},'Đã gửi lời mời vào nhóm.')}>Mời vào {active.name}</button>}</div>)}
-    <h2>Lời mời tham gia nhóm</h2>{groupInvites.map(inv=><div className="billcard" key={inv.id}><span>Nhóm {inv.group_id.slice(0,8)}…</span><div className="actions"><button className="primary" onClick={()=>void run(async()=>{await respondGroupInvite(client,inv.id,true);await refreshPeople();},'Đã tham gia nhóm.')}>Tham gia</button><button className="danger" onClick={()=>void run(async()=>{await respondGroupInvite(client,inv.id,false);await refreshPeople();})}>Từ chối</button></div></div>)}
-    {active&&<><h2>Thành viên nhóm {active.name}</h2><div className="panel">{members.map(m=><div key={m.user_id}>{rows(m.name,m.user_id===active.owner_id?'Trưởng nhóm':'Thành viên')}</div>)}</div>
-    {isOwner&&<div className="panel"><h2>Chốt sổ tháng</h2><p className="hint">Chỉ khóa bill kỳ đã chốt; công nợ chưa trả vẫn giữ nguyên.</p><button className="danger" onClick={()=>{const month=today().slice(0,7);if(window.confirm('Chốt kỳ '+month+'?'))void run(async()=>{await closeMonth(client,groupId,month);},'Đã chốt kỳ '+month);}}>Chốt tháng này</button></div>}</>}
-   </>}
-   {tab==='profile'&&<>
-    <section className="panel"><h2>Hồ sơ của bạn</h2><p>Email đăng nhập: <b>{email||'Số điện thoại'}</b></p>
-     <label>Tên hiển thị<input maxLength={80} value={name} onChange={e=>setName(e.target.value)}/></label>
-     <label>Số điện thoại xác minh<input type="tel" placeholder="09xxxxxxxx" value={contactPhone} onChange={e=>{setContactPhone(e.target.value);setPhoneVerified(false);}}/></label>
-     <p className="hint">{phoneVerified?'Đã xác minh số điện thoại.':'Muốn tìm bạn qua số điện thoại, cần xác minh bằng mã SMS.'}</p>
-     <div className="actions"><button className="soft" disabled={busy} onClick={()=>void run(async()=>{
-       const formatted=normalizeVietnamesePhone(contactPhone);
-       if(!formatted)throw new Error('Số điện thoại Việt Nam không hợp lệ.');
-       const {error}=await client.auth.updateUser({phone:formatted});
-       if(error)throw error;
-     },'Đã yêu cầu xác minh số điện thoại. Kiểm tra tin nhắn SMS.')}>Gửi SMS xác minh số điện thoại</button></div>
-     <label>Mã OTP số điện thoại<input inputMode="numeric" value={phoneOtp} onChange={e=>setPhoneOtp(e.target.value)} placeholder="Mã trong tin nhắn"/></label>
-     <button className="soft" disabled={busy||!phoneOtp.trim()} onClick={()=>void run(async()=>{
-       const formatted=normalizeVietnamesePhone(contactPhone);
-       if(!formatted||!/^\d{4,8}$/.test(phoneOtp))throw Error('Số điện thoại hoặc mã OTP không hợp lệ.');
-       const {error}=await client.auth.verifyOtp({phone:formatted,token:phoneOtp,type:'phone_change'});
-       if(error)throw error;
-       setPhoneOtp('');setPhoneVerified(true);
-     },'Đã xác minh số điện thoại.')}>Xác nhận số điện thoại</button>
-     <label>Đổi địa chỉ Gmail/Email<input type="email" value={newEmail} onChange={e=>setNewEmail(e.target.value)} placeholder="Email mới"/></label>
-     <button className="soft" disabled={busy||!newEmail.trim()} onClick={()=>void run(async()=>{
-       if(!isValidEmail(newEmail))throw Error('Địa chỉ email không hợp lệ.');
-       const {error}=await client.auth.updateUser({email:newEmail.trim().toLowerCase()});
-       if(error)throw error;
-       setNewEmail('');
-     },'Đã gửi yêu cầu đổi email. Xác minh email theo hướng dẫn trước khi dùng địa chỉ mới.')}>Gửi xác minh email mới</button>
-     <label className="checkboxLabel"><input type="checkbox" checked={discoverable} onChange={e=>setDiscoverable(e.target.checked)}/> Cho phép tìm và kết bạn qua email/số điện thoại đã xác minh</label>
-     <button className="primary" onClick={()=>void run(async()=>{await saveProfile(client,userId,name,discoverable);setProfile(await myProfile(client,userId));},'Đã cập nhật hồ sơ.')}>Lưu hồ sơ</button>
-    </section><section className="panel"><h2>QR ngân hàng nhận tiền</h2>
-     <p className="hint">Chỉ người cùng nhóm mới được xem mã QR đã tải, thông qua liên kết ảnh tạm thời.</p>
-     <label>Ngân hàng<input value={bankName} onChange={e=>setBankName(e.target.value)} placeholder="Tên ngân hàng"/></label>
-     <label>Tên chủ tài khoản<input value={bankHolder} onChange={e=>setBankHolder(e.target.value)} placeholder="Tên nhận tiền"/></label>
-     <label>Chọn ảnh QR<input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>setQrFile(e.target.files?.[0]||null)}/></label>
-     <button className="primary" disabled={busy||!qrFile} onClick={uploadQr}>Lưu QR ngân hàng</button>
-    </section><button className="danger" onClick={()=>void logout()}>Đăng xuất</button>
-   </>}
+     <div className="actions"><button className="soft" disabled={!groupId} onClick={()=>void run(()=>refresh(groupId))}>↻ Cập nhật</button>
+      <button className="primary" onClick={()=>setTab('groups')}>Quản lý nhóm</button></div>
+    </div>
+    {!groupId&&tab!=='groups'&&<section className="panel"><h2>Chưa có nhóm</h2>
+     <p>Tạo nhóm và đặt tên các thành viên. Họ không phải đăng ký hay truy cập ứng dụng.</p>
+     <button className="primary" onClick={()=>setTab('groups')}>Tạo nhóm đầu tiên</button></section>}
+    {tab==='groups'&&<>
+      <div className="panel"><h2>Tạo nhóm mới</h2><div className="grid2">
+       <label>Tên nhóm<input value={groupName} maxLength={100} placeholder="Nhóm gia đình, nhà trọ..." onChange={e=>setGroupName(e.target.value)}/></label>
+       <div className="actions"><button className="primary" disabled={working||!groupName.trim()} onClick={()=>void run(async()=>{
+        const id=await soloCreateGroup(client,groupName);setGroupName('');await refreshGroups();selectGroup(id);
+       },'Đã tạo nhóm mới.')}>＋ Tạo nhóm</button></div>
+      </div></div>
+      <div className="panel"><h2>Nhóm của mày</h2>
+       {groups.map(g=><div className="line" key={g.id}><span><b>{g.name}</b>{g.id===groupId?' · Đang chọn':''}</span>
+        <div className="actions"><button className="soft" onClick={()=>selectGroup(g.id)}>Mở nhóm</button>
+        <button className="danger" disabled={working} onClick={()=>{if(window.confirm('Ẩn nhóm "'+g.name+'" khỏi ứng dụng? Dữ liệu vẫn được giữ trong máy chủ để tránh mất sổ.'))
+         void run(async()=>{await soloDeleteGroup(client,g.id);await refreshGroups();},'Đã ẩn nhóm.');}}>Xóa nhóm</button></div></div>)}
+       {!groups.length&&<p className="hint">Chưa có nhóm nào.</p>}
+      </div>
+      {groupId&&<div className="panel"><h2>Thành viên ảo · Không cần tài khoản</h2>
+       <div className="grid2"><label>Tên thành viên mới<input maxLength={100} value={memberName} onChange={e=>setMemberName(e.target.value)} placeholder="Ví dụ: Bố, Mẹ, Anh Hùng..."/></label>
+        <div className="actions"><button className="primary" disabled={working||!memberName.trim()} onClick={()=>void run(async()=>{
+         await soloAddMember(client,groupId,memberName);setMemberName('');await refresh(groupId);
+        },'Đã thêm thành viên.')}>＋ Thêm người</button></div>
+       </div>
+       {members.map(m=><div className="line" key={m.id}><span>{m.name}</span>
+        <button className="soft" onClick={()=>{const next=window.prompt('Tên mới cho '+m.name,m.name);
+         if(next&&next.trim()!==m.name)void run(async()=>{await soloRenameMember(client,m.id,next);await refresh(groupId);},'Đã đổi tên.');}}>Đổi tên</button>
+       </div>)}
+       <p className="hint">Thành viên là tên do mày tự nhập. Không đăng nhập, không gửi lời mời, không có kết nối Realtime từ các thành viên.</p>
+      </div>}
+    </>}
+    {tab==='home'&&groupId&&<>
+     <section className="hero"><div>Công nợ nhóm · tính cả các kỳ trước</div>
+      <strong>{money(totals.debt)}</strong>
+      <div className="heroGrid"><div>Chưa thanh toán<b>{debtors.length} người</b></div><div>Người cần nhận<b>{creditors.length} người</b></div><div>Hóa đơn đang xem<b>{bills.length}</b></div></div>
+     </section>
+     <div className="actions"><button className="primary" onClick={newBill}>＋ Thêm hóa đơn</button>
+      <button className="soft" onClick={()=>setTab('debt')}>Xem và thu công nợ</button></div>
+     <h2>Công nợ hiện tại</h2>
+     {members.map(m=><div className="billcard" key={m.id}><span><b>{m.name}</b></span>
+      <strong className={(bMap.get(m.id)||0)<0?'negative':'positive'}>
+       {(bMap.get(m.id)||0)<0?'Cần trả ':'Được nhận '}{money(Math.abs(bMap.get(m.id)||0))}</strong></div>)}
+     <h2>Hóa đơn gần đây</h2>
+     {bills.slice(0,5).map(b=><button className="billcard" key={b.id} onClick={()=>{setSelectedBill(b.id);setTab('bills');}}>
+      <span><b>{b.shop||'Đi chợ'}</b><small>{b.purchased_at} · {names(b.payer_id)} ứng tiền</small></span>
+      <strong>{money(b.total_vnd)}</strong></button>)}
+    </>}
+    {tab==='bills'&&groupId&&<>
+     <div className="panel"><h2>Lọc hóa đơn theo khoảng ngày</h2>
+      <div className="grid2">{inputDate('Từ ngày',filterFrom,setFilterFrom)}{inputDate('Đến ngày',filterTo,setFilterTo)}</div>
+      <div className="actions"><button className="primary" onClick={()=>{
+       try{if(filterFrom&&filterTo)validateDateRange(filterFrom,filterTo);setPage(0);setQueryFrom(filterFrom);setQueryTo(filterTo);}
+       catch(e){show(e instanceof Error?e.message:'Ngày không hợp lệ',true);}
+      }}>Áp dụng lọc</button><button className="soft" onClick={()=>{setFilterFrom('');setFilterTo('');setQueryFrom('');setQueryTo('');setPage(0);}}>Xem tất cả</button></div>
+      <p className="hint">Có thể xem từng ngày, một tuần hoặc khoảng ngày nhận lương tùy chọn.</p>
+     </div>
+     <div className="toolbar"><h2>Danh sách hóa đơn · Trang {page+1}</h2><button className="primary" onClick={newBill}>＋ Thêm hóa đơn</button></div>
+     {bills.map(b=><section className="panel" key={b.id}><button className="billcard" onClick={()=>setSelectedBill(old=>old===b.id?null:b.id)}>
+      <span><b>{b.shop||'Đi chợ'}</b><small>{b.purchased_at} · {names(b.payer_id)} trả trước · {b.solo_bill_shares.map(x=>names(x.member_id)).join(', ')}</small></span>
+      <strong>{money(b.total_vnd)}</strong></button>
+      {selectedBill===b.id&&<>
+       {b.solo_bill_items.map(i=><div className="line" key={i.id}><span>{i.name} × {i.quantity}</span><b>{money(i.quantity*Number(i.unit_price_vnd))}</b></div>)}
+       {b.solo_bill_shares.map(x=><div className="line" key={x.member_id}><span>Phần {names(x.member_id)}</span><b>{money(x.amount_vnd)}</b></div>)}
+       {b.note&&<p className="hint">{b.note}</p>}
+       <div className="actions"><button className="soft" onClick={()=>editBill(b)}>Sửa hóa đơn</button>
+        <button className="danger" onClick={()=>{if(window.confirm('Xóa hóa đơn này?'))void run(async()=>{await soloDeleteBill(client,b.id);setSelectedBill(null);await refresh(groupId);},'Đã xóa hóa đơn.');}}>Xóa</button></div>
+      </>}
+     </section>)}
+     {!bills.length&&<div className="panel">Không có hóa đơn trong khoảng thời gian này.</div>}
+     <div className="actions"><button className="soft" disabled={page===0} onClick={()=>setPage(p=>Math.max(0,p-1))}>← Trang trước</button>
+      <b>Trang {page+1}</b><button className="soft" disabled={!hasMore} onClick={()=>setPage(p=>p+1)}>Trang sau →</button></div>
+     <p className="hint">{SOLO_PAGE_SIZE} hóa đơn mỗi trang. Số dư công nợ được tính trên toàn bộ lịch sử, không chỉ các đơn đang hiển thị.</p>
+    </>}
+    {tab==='new'&&groupId&&<div className="editor"><section className="panel"><h2>{billId?'Sửa hóa đơn':'Thêm hóa đơn'}</h2>
+      {inputDate('Ngày mua',date,setDate)}
+      <label>Cửa hàng / nơi mua<input value={shop} onChange={e=>setShop(e.target.value)} placeholder="Chợ sáng"/></label>
+      <label>Ai ứng tiền?<select value={payer} onChange={e=>setPayer(e.target.value)}>
+       <option value="">Chọn người ứng</option>{members.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
+      <label>Danh sách món (mỗi dòng một món)<textarea rows={8} value={raw} onChange={e=>setRaw(e.target.value)}
+       placeholder={'35k trứng\n25k rau\nThịt gà 120k'}/></label>
+      <label>📷 Chụp ảnh để lấy chữ (không lưu ảnh)<input type="file" accept="image/*" capture="environment"
+       disabled={scanning} onChange={e=>{const f=e.target.files?.[0]||null;e.target.value='';void scanReceipt(f);}}/></label>
+      {scanning&&<p className="hint">Đang đọc chữ trên thiết bị…</p>}
+      <label>Ghi chú<textarea rows={2} value={note} onChange={e=>setNote(e.target.value)}/></label>
+      <h2>Những người chịu tiền</h2>
+      <div className="checkboxes">{members.map(m=><label key={m.id}><input type="checkbox"
+       checked={participants.includes(m.id)} onChange={e=>setParticipants(old=>e.target.checked?[...old,m.id]:old.filter(x=>x!==m.id))}/>{m.name}</label>)}</div>
+     </section><section className="panel"><h2>Xem lại trước khi lưu</h2>
+      {parsed.map((r,i)=><div className="line" key={i}><span>{r.name||'Chưa nhận dạng'}</span><b>{r.amount===null?'Thiếu giá':money(r.amount)}</b></div>)}
+      <div className="line big"><span>Tổng</span><b>{money(total)}</b></div>
+      <p className="hint">Chỉ tên món, tiền và người chia được lưu. Thành viên không cần mở ứng dụng.</p>
+      <button className="primary full" disabled={working||!payer||!participants.length||!parsed.length||parsed.some(r=>r.amount===null)}
+       onClick={submitBill}>{working?'Đang lưu…':billId?'Lưu sửa hóa đơn':'Lưu hóa đơn'}</button>
+      <button className="soft full" onClick={()=>setTab('bills')}>Quay lại danh sách</button>
+     </section></div>}
+    {tab==='debt'&&groupId&&<>
+     <section className="hero"><div>Tổng nợ còn tồn · cộng dồn các kỳ</div>
+      <strong>{money(totals.debt)}</strong><div className="heroGrid">
+       <div>Người còn nợ<b>{debtors.length}</b></div><div>Người chờ nhận<b>{creditors.length}</b></div></div>
+     </section>
+     <div className="splitCols"><div className="panel"><h2>Công nợ từng thành viên</h2>
+      {members.map(m=><div className="line" key={m.id}><span>{m.name}</span><b className={(bMap.get(m.id)||0)<0?'negative':'positive'}>
+       {(bMap.get(m.id)||0)<0?'−':'+'}{money(Math.abs(bMap.get(m.id)||0))}</b></div>)}
+      <p className="hint">Số âm là cần trả, số dương là được nhận. Tổng hai phía cân bằng.</p>
+     </div>
+     <div className="panel"><h2>Ghi nhận thanh toán</h2>
+      <p className="hint">Mày ghi thay mọi người, không cần SMS, chờ xác nhận hay truy cập tài khoản của họ.</p>
+      <label>Ai trả tiền?<select value={sender} onChange={e=>setSender(e.target.value)}>
+       <option value="">Chọn người còn nợ</option>{debtors.map(b=><option key={b.member_id} value={b.member_id}>{names(b.member_id)} · nợ {money(-b.balance_vnd)}</option>)}</select></label>
+      <label>Trả cho ai?<select value={receiver} onChange={e=>setReceiver(e.target.value)}>
+       <option value="">Chọn người cần nhận</option>{creditors.map(b=><option key={b.member_id} value={b.member_id}>{names(b.member_id)} · nhận {money(b.balance_vnd)}</option>)}</select></label>
+      <label>Số tiền đã trả (VNĐ)<input inputMode="numeric" value={amount} onChange={e=>setAmount(e.target.value)} placeholder="Ví dụ 50000"/></label>
+      {inputDate('Ngày thanh toán',paidDate,setPaidDate)}
+      <label>Hình thức<select value={method} onChange={e=>setMethod(e.target.value as 'cash'|'bank')}>
+       <option value="cash">Tiền mặt</option><option value="bank">Chuyển khoản</option></select></label>
+      <label>Ghi chú<input value={paymentNote} maxLength={500} onChange={e=>setPaymentNote(e.target.value)}/></label>
+      <button className="primary full" disabled={working||!sender||!receiver||!amount.trim()} onClick={recordPayment}>Xác nhận đã thanh toán</button>
+      <p className="hint">Nếu trả thiếu, hệ thống chỉ trừ phần đã trả; số còn lại tự chuyển sang kỳ sau.</p>
+     </div></div>
+     <section className="panel"><h2>Xem và chốt công nợ theo ngày nhận lương</h2>
+      <div className="grid2">{inputDate('Từ ngày',rangeStart,setRangeStart)}{inputDate('Đến ngày',rangeEnd,setRangeEnd)}</div>
+      <div className="actions"><button className="soft" onClick={()=>void run(seePeriod)}>Xem công nợ kỳ này</button>
+       <button className="primary" disabled={working} onClick={closePeriod}>Chốt kỳ ngày đã chọn</button></div>
+      {preview&&<><h2>Kỳ {preview.start} → {preview.end}</h2>
+       <div className="tablewrap"><table><thead><tr><th>Thành viên</th><th className="right">Đầu kỳ</th><th className="right">Phát sinh ròng</th><th className="right">Cuối kỳ</th></tr></thead><tbody>
+       {members.map(m=>{const opening=previewMap.get(m.id)||0,ending=previewEnd.get(m.id)||0;
+        return <tr key={m.id}><td>{m.name}</td><td className="right">{money(opening)}</td>
+         <td className="right">{money(ending-opening)}</td><td className="right"><b>{money(ending)}</b></td></tr>;})}
+       </tbody></table></div>
+       <p className="hint">Số dư cuối kỳ gồm cả dư đầu kỳ. Không xóa nợ khi chốt. Kỳ sau bắt đầu với số dư này.</p></>}
+      <h2>Các kỳ đã chốt</h2>
+      {periods.map(p=><div className="line" key={p.id}><span>{p.start_date} → {p.end_date}</span>
+       <button className="soft" onClick={()=>{setRangeStart(p.start_date);setRangeEnd(p.end_date);
+        void run(async()=>{const [opening,ending]=await Promise.all([
+         soloBalances(client,groupId,dateBefore(p.start_date)),soloBalances(client,groupId,p.end_date)
+        ]);setPreview({start:p.start_date,end:p.end_date,opening,ending});});}}>Xem sổ kỳ</button></div>)}
+      {!periods.length&&<p className="hint">Chưa chốt kỳ nào. Mày có thể chọn 22/12–18/01 hoặc bất kỳ ngày nào.</p>}
+     </section>
+     <section className="panel"><h2>Nhật ký thanh toán</h2>
+      {payments.map(p=><div className="line" key={p.id}><span><b>{names(p.sender_id)} → {names(p.receiver_id)}</b>
+       <small style={{display:'block'}}>{p.paid_on} · {p.method==='cash'?'Tiền mặt':'Chuyển khoản'} {p.note&&'· '+p.note}</small></span>
+       <b>{money(p.amount_vnd)}</b></div>)}
+      {!payments.length&&<p className="hint">Chưa có khoản thanh toán.</p>}
+     </section>
+    </>}
+   </div>
   </div>
-  <nav className="bottom" aria-label="Điều hướng dưới">{tabs.slice(0,5).map(([key,label])=><button key={key} className={tab===key?'selected':''} onClick={()=>key==='new'?clearBill():changeTab(key)}>{label}</button>)}</nav>
-  </div>
+  <nav className="bottom">{tabs.map(([t,label])=><button key={t} className={tab===t?'selected':''}
+   onClick={()=>t==='new'?newBill():setTab(t)}>{label}</button>)}</nav>
  </main>;
 }
