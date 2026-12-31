@@ -1,4 +1,4 @@
-import React,{useCallback,useEffect,useMemo,useState} from 'react';
+import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {ActivityIndicator,Alert,AppState,Image,KeyboardAvoidingView,Linking,Platform,Pressable,ScrollView,StatusBar,StyleSheet,Text,TextInput,useWindowDimensions,View} from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import {extractTextFromImage,isSupported as ocrSupported} from 'expo-text-extractor';
@@ -11,7 +11,7 @@ import {isValidEmail,normalizeVietnamesePhone} from '../../packages/core/src/aut
 import {
  myProfile,saveProfile,findContact,listFriendRequests,listFriends,requestFriend,respondFriend,
  listGroups,createGroup,listMembers,inviteFriend,listGroupInvites,respondGroupInvite,
- listBills,quickItems,saveCloudBill,deleteCloudBill,closeMonth,
+ listBills,BILL_PAGE_SIZE,quickItems,saveCloudBill,deleteCloudBill,closeMonth,
  listBalances,transfersOf,listPayments,reportPayment,decideCloudPayment,uploadBankQr,getBankQr,
  uploadReceipt,getReceiptUrl,type Profile,type Group,type Member,type FriendRequest,type GroupInvite,
  type CloudBill,type CloudPayment,type Balance
@@ -43,6 +43,9 @@ function LiveApp({identity}:{identity:Identity}){
  const [groupId,setGroupId]=useState('');
  const [members,setMembers]=useState<Member[]>([]);
  const [bills,setBills]=useState<CloudBill[]>([]);
+ const [billPage,setBillPage]=useState(0);
+ const [hasMoreBills,setHasMoreBills]=useState(false);
+ const lastLedgerRequest=useRef(0);
  const [balances,setBalances]=useState<Balance[]>([]);
  const [payments,setPayments]=useState<CloudPayment[]>([]);
  const [profile,setProfile]=useState<Profile|null>(null);
@@ -105,9 +108,11 @@ function LiveApp({identity}:{identity:Identity}){
  },[client,userId]);
  const refreshLedger=useCallback(async(id:string)=>{
   if(!id)return;
-  const [m,b,l,p]=await Promise.all([listMembers(client,id),listBills(client,id),listBalances(client,id),listPayments(client,id)]);
-  setMembers(m);setBills(b);setBalances(l);setPayments(p);
- },[client]);
+  const request=++lastLedgerRequest.current;
+  const [m,b,l,p]=await Promise.all([listMembers(client,id),listBills(client,id,billPage,filter,today()),listBalances(client,id),listPayments(client,id)]);
+  if(request!==lastLedgerRequest.current)return;
+  setMembers(m);setBills(b.slice(0,BILL_PAGE_SIZE));setHasMoreBills(b.length>BILL_PAGE_SIZE);setBalances(l);setPayments(p);
+ },[client,billPage,filter]);
  useEffect(()=>{let mounted=true;
   (async()=>{try{
    const [p,g,f,r,i]=await Promise.all([myProfile(client,userId),listGroups(client),listFriends(client,userId),listFriendRequests(client),listGroupInvites(client,userId)]);
@@ -121,15 +126,17 @@ function LiveApp({identity}:{identity:Identity}){
   })();return()=>{mounted=false;};
  },[client,userId]);
  useEffect(()=>{
-  if(!groupId){setBills([]);setMembers([]);setPayments([]);setBalances([]);return;}
+  if(!groupId){lastLedgerRequest.current++;setBills([]);setMembers([]);setPayments([]);setBalances([]);setHasMoreBills(false);return;}
   void refreshLedger(groupId).catch(e=>Alert.alert('Không tải được nhóm',e instanceof Error?e.message:'Kiểm tra mạng'));
+  let debounce:ReturnType<typeof setTimeout>|undefined;
+  const schedule=()=>{if(AppState.currentState!=='active')return;if(debounce)clearTimeout(debounce);debounce=setTimeout(()=>{void refreshLedger(groupId).catch(()=>{});},750);};
   const channel=client.channel('app-group-'+groupId)
-   .on('postgres_changes',{event:'*',schema:'public',table:'bills',filter:'group_id=eq.'+groupId},()=>void refreshLedger(groupId))
-   .on('postgres_changes',{event:'*',schema:'public',table:'payments',filter:'group_id=eq.'+groupId},()=>void refreshLedger(groupId))
-   .on('postgres_changes',{event:'*',schema:'public',table:'group_members',filter:'group_id=eq.'+groupId},()=>void refreshLedger(groupId)).subscribe();
-  const sub=AppState.addEventListener('change',state=>{if(state==='active')void refreshLedger(groupId);});
-  const timer=setInterval(()=>void refreshLedger(groupId),30000);
-  return()=>{sub.remove();clearInterval(timer);void client.removeChannel(channel);};
+   .on('postgres_changes',{event:'*',schema:'public',table:'bills',filter:'group_id=eq.'+groupId},schedule)
+   .on('postgres_changes',{event:'*',schema:'public',table:'payments',filter:'group_id=eq.'+groupId},schedule)
+   .on('postgres_changes',{event:'*',schema:'public',table:'group_members',filter:'group_id=eq.'+groupId},schedule).subscribe();
+  const sub=AppState.addEventListener('change',state=>{if(state==='active')schedule();});
+  const timer=setInterval(schedule,120000);
+  return()=>{sub.remove();if(debounce)clearTimeout(debounce);clearInterval(timer);void client.removeChannel(channel);};
  },[client,groupId,refreshLedger]);
  useEffect(()=>{const receiver=to||owing[0]?.to;if(!receiver){setQrUrl('');return;}
   let ok=true;getBankQr(client,receiver).then(x=>{if(ok)setQrUrl(x?.url||'');}).catch(()=>{if(ok)setQrUrl('');});
@@ -180,7 +187,7 @@ function LiveApp({identity}:{identity:Identity}){
    value={value} onChangeText={change} placeholder={opts?.placeholder} multiline={opts?.multiline} keyboardType={opts?.keyboardType||'default'} autoCorrect={false}/>
  </>;
  function heading(title:string){return <Text style={styles.heading}>{title}</Text>;}
- function groupTitle(){return <View style={styles.chips}>{groups.map(g=><Pressable key={g.id} accessibilityRole="button" onPress={()=>setGroupId(g.id)} style={[styles.chip,g.id===groupId&&styles.chipActive]}><Text style={[styles.chipText,g.id===groupId&&{color:'#fff'}]}>{g.name}</Text></Pressable>)}</View>;}
+ function groupTitle(){return <View style={styles.chips}>{groups.map(g=><Pressable key={g.id} accessibilityRole="button" onPress={()=>{setBillPage(0);setGroupId(g.id);}} style={[styles.chip,g.id===groupId&&styles.chipActive]}><Text style={[styles.chipText,g.id===groupId&&{color:'#fff'}]}>{g.name}</Text></Pressable>)}</View>;}
  function content(){
   if(loading)return <View style={styles.center}><ActivityIndicator color={GREEN}/><Text style={styles.hint}>Đang tải dữ liệu máy chủ...</Text></View>;
   if(tab==='profile')return <>
@@ -246,7 +253,7 @@ function LiveApp({identity}:{identity:Identity}){
   </>;
   if(!groupId)return <Card>{heading('Chưa có nhóm') }<Text style={styles.hint}>Bạn cần tạo nhóm hoặc tham gia lời mời trước khi ghi hóa đơn và công nợ.</Text><Button onPress={()=>setTab('friends')}>Tạo nhóm / xem lời mời</Button></Card>;
   if(tab==='home')return <>
-   <View style={styles.hero}><Text style={styles.heroNote}>Tổng chi · {active?.name}</Text><Text style={styles.heroMoney}>{money(bills.reduce((s,b)=>s+Number(b.total_vnd),0))}</Text>
+   <View style={styles.hero}><Text style={styles.heroNote}>Chi trang đang hiển thị · {active?.name}</Text><Text style={styles.heroMoney}>{money(bills.reduce((s,b)=>s+Number(b.total_vnd),0))}</Text>
      <Text style={styles.heroNote}>Số dư của bạn: {myBalance>=0?'+':'−'}{money(Math.abs(myBalance))}</Text></View>
    <View style={styles.two}><Button onPress={newBill}>＋ Thêm bill</Button><Button secondary onPress={()=>setTab('debt')}>Công nợ</Button></View>
    {heading('Hóa đơn gần đây')}
@@ -254,8 +261,8 @@ function LiveApp({identity}:{identity:Identity}){
    {!bills.length&&<Text style={styles.hint}>Chưa có hóa đơn, hãy thêm bill đầu tiên.</Text>}
   </>;
   if(tab==='bills')return <>
-   <View style={styles.chips}>{(['all','day','month'] as const).map((v,i)=><Pressable key={v} onPress={()=>setFilter(v)} style={[styles.chip,filter===v&&styles.chipActive]}><Text style={[styles.chipText,filter===v&&{color:'#fff'}]}>{['Tất cả','Hôm nay','Tháng này'][i]}</Text></Pressable>)}</View>
-   <Button onPress={newBill}>＋ Thêm bill</Button>{heading('Hóa đơn · '+displayed.length)}
+   <View style={styles.chips}>{(['all','day','month'] as const).map((v,i)=><Pressable key={v} onPress={()=>{setBillPage(0);setFilter(v);}} style={[styles.chip,filter===v&&styles.chipActive]}><Text style={[styles.chipText,filter===v&&{color:'#fff'}]}>{['Tất cả','Hôm nay','Tháng này'][i]}</Text></Pressable>)}</View>
+   <Button onPress={newBill}>＋ Thêm bill</Button>{heading('Hóa đơn trang '+(billPage+1)+' · '+displayed.length+' mục')}
    {displayed.map(b=><Pressable key={b.id} onPress={()=>setSelected(selected===b.id?null:b.id)}><Card><Row label={b.shop||'Đi chợ'} value={money(Number(b.total_vnd))}/>
     <Text style={styles.hint}>{b.purchased_at} · {names(b.payer_id)} ứng · chia cho {b.bill_shares.map(x=>names(x.user_id)).join(', ')}</Text>
     {selected===b.id&&<>
@@ -265,6 +272,11 @@ function LiveApp({identity}:{identity:Identity}){
       {leader&&<View style={styles.two}><Button secondary onPress={()=>startEdit(b)}>Sửa</Button><Button danger onPress={()=>Alert.alert('Xóa bill này?','Số dư công nợ sẽ được tính lại và giữ nhật ký.',[{text:'Hủy'},{text:'Xóa',style:'destructive',onPress:()=>void run(async()=>{await deleteCloudBill(client,b.id);await refreshLedger(groupId);setSelected(null);},'Đã xóa bill.')}])}>Xóa</Button></View>}
     </>}
    </Card></Pressable>)}
+   <View style={styles.two}>
+    <Button secondary disabled={billPage===0} onPress={()=>setBillPage(p=>Math.max(0,p-1))}>← Trang trước</Button>
+    <Button secondary disabled={!hasMoreBills} onPress={()=>setBillPage(p=>p+1)}>Trang sau →</Button>
+   </View>
+   <Text style={styles.hint}>{BILL_PAGE_SIZE} hóa đơn/trang; công nợ vẫn tính trên toàn bộ lịch sử.</Text>
   </>;
   if(tab==='new')return <>
    <Card>{heading(editId?'Sửa bill':'Tạo hóa đơn mới')}
