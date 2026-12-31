@@ -1,10 +1,12 @@
 import React,{useCallback,useEffect,useMemo,useState} from 'react';
 import {ActivityIndicator,Alert,AppState,Image,KeyboardAvoidingView,Linking,Platform,Pressable,ScrollView,StatusBar,StyleSheet,Text,TextInput,useWindowDimensions,View} from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import {extractTextFromImage,isSupported as ocrSupported} from 'expo-text-extractor';
 import {File} from 'expo-file-system';
 import {MobileAuthGate} from './Auth';
 import {mobileAuth} from './supabase';
 import {parseQuickEntry} from '../../packages/core/src/index';
+import {receiptOcrToQuickEntry} from '../../packages/core/src/ocr';
 import {isValidEmail,normalizeVietnamesePhone} from '../../packages/core/src/auth';
 import {
  myProfile,saveProfile,findContact,listFriendRequests,listFriends,requestFriend,respondFriend,
@@ -55,7 +57,7 @@ function LiveApp({identity}:{identity:Identity}){
  const [note,setNote]=useState('');
  const [date,setDate]=useState(today());
  const [participants,setParticipants]=useState<string[]>([]);
- const [receipt,setReceipt]=useState<{uri:string;name:string}|null>(null);
+ const [scanning,setScanning]=useState(false);
  const [editId,setEditId]=useState<string|null>(null);
  const [filter,setFilter]=useState<'all'|'day'|'month'>('all');
  const [selected,setSelected]=useState<string|null>(null);
@@ -134,21 +136,43 @@ function LiveApp({identity}:{identity:Identity}){
   return()=>{ok=false;};
  },[client,to,balances]);
  function newBill(){
-  setRaw('');setShop('');setNote('');setDate(today());setParticipants([]);setEditId(null);setReceipt(null);setTab('new');
+  setRaw('');setShop('');setNote('');setDate(today());setParticipants([]);setEditId(null);setTab('new');
  }
  function startEdit(b:CloudBill){
   if(!leader){notify('Chỉ trưởng nhóm được sửa hóa đơn đã lưu.');return;}
   setEditId(b.id);setRaw(b.bill_items.map(i=>i.name+' '+i.unit_price_vnd+'đ').join('\n'));
   setShop(b.shop);setNote(b.note);setDate(b.purchased_at);setParticipants(b.bill_shares.map(s=>s.user_id));setTab('new');
  }
- async function pick(type:'qr'|'receipt'|'proof'){
+ async function pick(type:'qr'|'proof'){
   try{
    const result=await ImagePicker.launchImageLibraryAsync({mediaTypes:['images'],quality:.8,allowsEditing:false});
    if(result.canceled||!result.assets.length)return;
    const image=result.assets[0];
    const payload={uri:image.uri,name:image.fileName||('photo-'+Date.now()+'.jpg')};
-   if(type==='qr')setQrFile(payload);else if(type==='proof')setProof(payload);else setReceipt(payload);
+   if(type==='qr')setQrFile(payload);else setProof(payload);
   }catch(e){notify(e instanceof Error?e.message:'Không thể mở thư viện ảnh.');}
+ }
+ async function scanBillCamera(){
+  if(scanning||busy)return;
+  if(!ocrSupported){notify('Thiết bị chưa hỗ trợ OCR. Hãy nhập món và giá tiền bằng tay.');return;}
+  let photoUri:string|null=null;
+  setScanning(true);
+  try{
+   const permission=await ImagePicker.requestCameraPermissionsAsync();
+   if(!permission.granted){notify('Cần cấp quyền Máy ảnh. Vào Cài đặt > Ứng dụng > Sổ Chợ Chung > Quyền để cấp quyền.');return;}
+   const photo=await ImagePicker.launchCameraAsync({mediaTypes:['images'],quality:1,allowsEditing:false,exif:false});
+   if(photo.canceled||!photo.assets?.length)return;
+   photoUri=photo.assets[0].uri;
+   const texts=await extractTextFromImage(photoUri);
+   const extracted=receiptOcrToQuickEntry(texts.join('\n'));
+   if(!extracted){notify('Không nhận dạng được giá tiền. Hãy chụp rõ hóa đơn hơn hoặc nhập bằng tay.');return;}
+   setRaw(previous=>previous.trim()?previous.trim()+'\n'+extracted:extracted);
+   notify('Đã nhận dạng món và giá. Ảnh chỉ dùng tạm trên điện thoại, không tải lên Supabase. Hãy kiểm tra dữ liệu trước khi lưu.');
+  }catch(e){notify(e instanceof Error?e.message:'Không thể chụp/quét hóa đơn.');}
+  finally{
+   if(photoUri){try{const temporary=new File(photoUri);if(temporary.exists)temporary.delete();}catch{/* clean best effort */}}
+   setScanning(false);
+  }
  }
  const formInput=(label:string,value:string,change:(value:string)=>void,opts?:{placeholder?:string;multiline?:boolean;keyboardType?:'numeric'|'email-address'|'default'})=><>
   <Label>{label}</Label>
@@ -249,8 +273,8 @@ function LiveApp({identity}:{identity:Identity}){
     {formInput('Ngày mua (YYYY-MM-DD)',date,setDate)}
     {formInput('Nhập danh sách mua hàng nhiều dòng',raw,setRaw,{multiline:true,placeholder:'60k chả\n35k trứng\nMì tôm 15k'})}
     {formInput('Ghi chú',note,setNote)}
-    <Button secondary onPress={()=>void pick('receipt')}>🖼️ Đính kèm ảnh hóa đơn</Button>
-    {receipt&&<Text style={styles.hint}>Ảnh đã chọn: {receipt.name}</Text>}
+    <Button secondary disabled={scanning||busy} onPress={()=>void scanBillCamera()}>{scanning?'Đang nhận dạng hóa đơn…':'📷 Chụp hóa đơn để lấy tên món và giá tiền'}</Button>
+    <Text style={styles.hint}>Ứng dụng chỉ xin quyền camera khi bấm nút. OCR chạy trên điện thoại, ảnh tạm được xóa sau quét; không tải ảnh hóa đơn lên Supabase. Kiểm tra và sửa kết quả trước khi lưu.</Text>
     {heading('Người chịu tiền')}
     {members.map(m=><Choice key={m.user_id} title={m.name+(m.user_id===userId?' (bạn)':'')} checked={participants.includes(m.user_id)}
      onPress={()=>setParticipants(old=>old.includes(m.user_id)?old.filter(x=>x!==m.user_id):[...old,m.user_id])}/>)}
@@ -260,10 +284,9 @@ function LiveApp({identity}:{identity:Identity}){
     <Row label="TỔNG BILL" value={money(previewMoney)} positive/>
     <Text style={styles.hint}>Chia cho {participants.length} thành viên được tích. Tiền lẻ phân bổ tới 1đ.</Text>
     <Button disabled={busy||!participants.length||!preview.length||preview.some(x=>x.amount===null||x.amount<=0)} onPress={()=>void run(async()=>{
-      quickItems(raw);let path:string|undefined;
-      if(receipt)path=await uploadReceipt(client,groupId,userId,await new File(receipt.uri).arrayBuffer(),receipt.name.split('.').pop());
-      await saveCloudBill(client,{groupId,raw,participants,shop,note,date,id:editId||undefined,receiptPath:path});
-      setEditId(null);setReceipt(null);setTab('bills');await refreshLedger(groupId);
+      quickItems(raw);
+      await saveCloudBill(client,{groupId,raw,participants,shop,note,date,id:editId||undefined});
+      setEditId(null);setTab('bills');await refreshLedger(groupId);
      },'Hóa đơn đã được lưu và đồng bộ máy chủ.')}>{editId?'Lưu sửa bill':'Lưu bill thật'}</Button>
    </Card>
   </>;
