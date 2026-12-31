@@ -1,13 +1,14 @@
 'use client';
-import {useCallback,useEffect,useMemo,useState,type ChangeEvent} from 'react';
+import {useCallback,useEffect,useMemo,useRef,useState,type ChangeEvent} from 'react';
 import {authClient} from '../lib/supabase';
+import {compressImage} from '../lib/images';
 import {normalizeVietnamesePhone,isValidEmail} from '../../../packages/core/src/auth';
 import {useAuthIdentity} from './components/AuthGate';
 import {parseQuickEntry} from '../../../packages/core/src/index';
 import {
  myProfile,saveProfile,findContact,listFriendRequests,listFriends,requestFriend,respondFriend,
  listGroups,createGroup,listMembers,inviteFriend,listGroupInvites,respondGroupInvite,
- listBills,quickItems,saveCloudBill,deleteCloudBill,closeMonth,
+ listBills,BILL_PAGE_SIZE,quickItems,saveCloudBill,deleteCloudBill,closeMonth,
  listBalances,transfersOf,listPayments,reportPayment,decideCloudPayment,
  uploadBankQr,getBankQr,uploadReceipt,getReceiptUrl,
  type Profile,type Member,type Group,type FriendRequest,type GroupInvite,type CloudBill,type CloudPayment,type Balance
@@ -26,6 +27,9 @@ export default function Home(){
  const [groupId,setGroupId]=useState('');
  const [members,setMembers]=useState<Member[]>([]);
  const [bills,setBills]=useState<CloudBill[]>([]);
+ const [billPage,setBillPage]=useState(0);
+ const [hasMoreBills,setHasMoreBills]=useState(false);
+ const lastLedgerRequest=useRef(0);
  const [balances,setBalances]=useState<Balance[]>([]);
  const [payments,setPayments]=useState<CloudPayment[]>([]);
  const [friends,setFriends]=useState<Member[]>([]);
@@ -89,9 +93,11 @@ export default function Home(){
  },[client,userId]);
  const refreshLedger=useCallback(async(id:string)=>{
   if(!id)return;
-  const [m,b,bal,p]=await Promise.all([listMembers(client,id),listBills(client,id),listBalances(client,id),listPayments(client,id)]);
-  setMembers(m);setBills(b);setBalances(bal);setPayments(p);
- },[client]);
+  const request=++lastLedgerRequest.current;
+  const [m,b,bal,p]=await Promise.all([listMembers(client,id),listBills(client,id,billPage,filter,today()),listBalances(client,id),listPayments(client,id)]);
+  if(request!==lastLedgerRequest.current)return; // Avoid stale async responses after group/page changes.
+  setMembers(m);setBills(b.slice(0,BILL_PAGE_SIZE));setHasMoreBills(b.length>BILL_PAGE_SIZE);setBalances(bal);setPayments(p);
+ },[client,billPage,filter]);
  useEffect(()=>{let active=true;(async()=>{
   try{
    const [p,g,f,r,inv]=await Promise.all([myProfile(client,userId),listGroups(client),listFriends(client,userId),listFriendRequests(client),listGroupInvites(client,userId)]);
@@ -106,25 +112,29 @@ export default function Home(){
   finally{if(active)setLoading(false);}
  })();return()=>{active=false;};},[client,userId]);
  useEffect(()=>{
-  if(!groupId){setBills([]);setBalances([]);setPayments([]);setMembers([]);return;}
+  if(!groupId){lastLedgerRequest.current++;setBills([]);setBalances([]);setPayments([]);setMembers([]);setHasMoreBills(false);return;}
   let mounted=true;
   refreshLedger(groupId).catch(e=>{if(mounted)messageBox(e instanceof Error?e.message:'Không tải được nhóm',true);});
   // Realtime, with a fallback refresh on reconnect in case a device missed events.
+  let debounce:ReturnType<typeof setTimeout>|undefined;
+  const schedule=()=>{if(debounce)clearTimeout(debounce);debounce=setTimeout(()=>{void refreshLedger(groupId).catch(()=>{});},750);};
   const ch=client.channel('group-'+groupId)
-   .on('postgres_changes',{event:'*',schema:'public',table:'bills',filter:'group_id=eq.'+groupId},()=>void refreshLedger(groupId))
-   .on('postgres_changes',{event:'*',schema:'public',table:'payments',filter:'group_id=eq.'+groupId},()=>void refreshLedger(groupId))
-   .on('postgres_changes',{event:'*',schema:'public',table:'group_members',filter:'group_id=eq.'+groupId},()=>void refreshLedger(groupId))
+   .on('postgres_changes',{event:'*',schema:'public',table:'bills',filter:'group_id=eq.'+groupId},schedule)
+   .on('postgres_changes',{event:'*',schema:'public',table:'payments',filter:'group_id=eq.'+groupId},schedule)
+   .on('postgres_changes',{event:'*',schema:'public',table:'group_members',filter:'group_id=eq.'+groupId},schedule)
    .subscribe();
-  const onOnline=()=>void refreshLedger(groupId);
+  const onOnline=()=>schedule();
+  const onVisible=()=>{if(!document.hidden)schedule();};
   window.addEventListener('online',onOnline);
-  const ticker=window.setInterval(()=>{if(!document.hidden)void refreshLedger(groupId);},30000);
-  return()=>{mounted=false;window.removeEventListener('online',onOnline);window.clearInterval(ticker);void client.removeChannel(ch);};
+  document.addEventListener('visibilitychange',onVisible);
+  const ticker=window.setInterval(()=>{if(!document.hidden)schedule();},120000);
+  return()=>{mounted=false;if(debounce)clearTimeout(debounce);window.removeEventListener('online',onOnline);document.removeEventListener('visibilitychange',onVisible);window.clearInterval(ticker);void client.removeChannel(ch);};
  },[client,groupId,refreshLedger]);
  useEffect(()=>{const receiver=payTo||due[0]?.to;if(!receiver){setBankQr(null);return;}let mounted=true;
   getBankQr(client,receiver).then(x=>{if(mounted)setBankQr(x);}).catch(()=>{if(mounted)setBankQr(null);});
   return()=>{mounted=false;};
  },[client,payTo,groupId,balances]);
- const changeTab=(next:Tab)=>{setTab(next);messageBox('');};
+ const changeTab=(next:Tab)=>{if(next==='home')setBillPage(0);setTab(next);messageBox('');};
  const clearBill=()=>{setEditId(null);setShop('');setDate(today());setNote('');setRaw('');setShareWith([]);setReceipt(null);changeTab('new');};
  const editBill=(b:CloudBill)=>{
   if(!isOwner){messageBox('Chỉ trưởng nhóm được sửa bill.',true);return;}
@@ -136,7 +146,7 @@ export default function Home(){
   if(!active)throw Error('Hãy tạo/chọn một nhóm.');
   quickItems(raw);
   let receiptPath:string|undefined;
-  if(receipt)receiptPath=await uploadReceipt(client,groupId,userId,await receipt.arrayBuffer(),receipt.name.split('.').pop());
+  if(receipt)receiptPath=await uploadReceipt(client,groupId,userId,await compressImage(receipt),'jpg');
   await saveCloudBill(client,{groupId,raw,participants:shareWith,shop,note,date,id:editId||undefined,receiptPath});
   await refreshLedger(groupId);setEditId(null);setTab('bills');setReceipt(null);
  },editId?'Đã cập nhật bill và tính lại công nợ.':'Đã lưu bill lên máy chủ.');
@@ -149,7 +159,7 @@ export default function Home(){
  },'Đã tạo nhóm thành công.');
  const uploadQr=()=>void run(async()=>{
   if(!qrFile)throw Error('Hãy chọn ảnh QR ngân hàng.');
-  await uploadBankQr(client,userId,await qrFile.arrayBuffer(),qrFile.name.split('.').pop(),bankName,bankHolder);
+  await uploadBankQr(client,userId,await compressImage(qrFile),'jpg',bankName,bankHolder);
   setQrFile(null);
  },'Mã QR ngân hàng đã được lưu lên bộ nhớ riêng tư.');
  const selectedGroupName=active?.name||'Chưa có nhóm';
@@ -167,7 +177,7 @@ export default function Home(){
    {message&&<div role={issue?'alert':'status'} className={'alert '+(issue?'authError':'authSuccess')}>{message}<button onClick={()=>messageBox('')}>×</button></div>}
    {loading&&<p>Đang tải dữ liệu từ máy chủ...</p>}
    <div className="toolbar"><label className="smallLabel">Nhóm đang xem
-    <select className="groupSelect" value={groupId} onChange={e=>setGroupId(e.target.value)}>
+    <select className="groupSelect" value={groupId} onChange={e=>{setBillPage(0);setGroupId(e.target.value);}}>
      <option value="">Chọn nhóm</option>{groups.map(g=><option key={g.id} value={g.id}>{g.name}</option>)}
     </select></label>
     <button className="soft" onClick={()=>void refreshLedger(groupId)}>↻ Cập nhật</button>
@@ -176,18 +186,23 @@ export default function Home(){
      <h2>Bắt đầu sử dụng</h2><p>Bạn chưa có nhóm. Hãy tạo nhóm hoặc chấp nhận lời mời để ghi hóa đơn thật.</p>
      <button className="primary" onClick={()=>changeTab('friends')}>Tạo nhóm / xem lời mời</button></section>}
    {tab==='home'&&hasGroup&&<>
-    <section className="hero"><div>Tổng chi nhóm · Tất cả thời gian</div><strong>{format(totalPaid)}</strong>
-      <div className="heroGrid"><div>Số hóa đơn<b>{bills.length}</b></div><div>Số dư của bạn<b>{format(Math.abs(balancesMap.get(userId)||0))} {(balancesMap.get(userId)||0)>=0?'được nhận':'cần trả'}</b></div></div>
+    <section className="hero"><div>Chi của các hóa đơn đang hiển thị</div><strong>{format(totalPaid)}</strong>
+      <div className="heroGrid"><div>Số hóa đơn đã tải<b>{bills.length}</b></div><div>Số dư của bạn<b>{format(Math.abs(balancesMap.get(userId)||0))} {(balancesMap.get(userId)||0)>=0?'được nhận':'cần trả'}</b></div></div>
     </section><div className="actions"><button className="primary" onClick={clearBill}>＋ Thêm bill</button><button className="soft" onClick={()=>changeTab('debt')}>Xem công nợ</button></div>
     <h2>Hóa đơn gần đây</h2>{bills.slice(0,5).map(b=><button className="billcard" key={b.id} onClick={()=>{setSelectedBill(b.id);changeTab('bills');}}><span><b>{b.shop||'Đi chợ'}</b><small>{b.purchased_at} · {memberName(b.payer_id)}</small></span><strong>{format(Number(b.total_vnd))}</strong></button>)}
     {!bills.length&&<p className="hint">Chưa có hóa đơn. Nhập các khoản mua đầu tiên để bắt đầu cộng dồn công nợ.</p>}
    </>}
    {tab==='bills'&&hasGroup&&<>
-    <div className="toolbar"><div className="chips">{(['all','day','month'] as const).map((value,i)=><button key={value} className={'chip '+(filter===value?'selected':'')} onClick={()=>setFilter(value)}>{['Tất cả','Hôm nay','Tháng này'][i]}</button>)}</div><button className="primary" onClick={clearBill}>＋ Thêm bill</button></div>
-    <div className="stat">Tổng bill theo bộ lọc <strong>{format(visibleBills.reduce((s,b)=>s+Number(b.total_vnd),0))}</strong> · {visibleBills.length} bill</div>
+    <div className="toolbar"><div className="chips">{(['all','day','month'] as const).map((value,i)=><button key={value} className={'chip '+(filter===value?'selected':'')} onClick={()=>{setBillPage(0);setFilter(value);}}>{['Tất cả','Hôm nay','Tháng này'][i]}</button>)}</div><button className="primary" onClick={clearBill}>＋ Thêm bill</button></div>
+    <div className="stat">Tổng bill của trang đang xem <strong>{format(visibleBills.reduce((s,b)=>s+Number(b.total_vnd),0))}</strong> · {visibleBills.length} bill · Trang {billPage+1}</div>
     <div className="tablewrap"><table><thead><tr><th>Ngày mua</th><th>Cửa hàng</th><th>Người ứng</th><th>Người chia</th><th className="right">Tổng tiền</th></tr></thead><tbody>
     {visibleBills.map(b=><tr key={b.id} className="clickrow" onClick={()=>setSelectedBill(selectedBill===b.id?null:b.id)}><td>{b.purchased_at}</td><td>{b.shop||'Đi chợ'}</td><td>{memberName(b.payer_id)}</td><td>{b.bill_shares.map(x=>memberName(x.user_id)).join(', ')}</td><td className="right"><b>{format(Number(b.total_vnd))}</b></td></tr>)}
     </tbody></table></div>
+    <div className="actions" aria-label="Phân trang hóa đơn">
+      <button className="soft" disabled={billPage===0} onClick={()=>setBillPage(p=>Math.max(0,p-1))}>← Trang trước</button>
+      <span>Trang {billPage+1} · {BILL_PAGE_SIZE} hóa đơn/trang</span>
+      <button className="soft" disabled={!hasMoreBills} onClick={()=>setBillPage(p=>p+1)}>Trang sau →</button>
+    </div>
     {visibleBills.filter(b=>b.id===selectedBill).map(b=><section key={b.id} className="panel"><h2>Chi tiết bill</h2>
      {b.bill_items.map(i=><div key={i.id}>{rows(i.name+' × '+i.quantity,format(i.quantity*Number(i.unit_price_vnd)))}</div>)}
      {rows('TỔNG',format(Number(b.total_vnd)),true)}
@@ -225,7 +240,7 @@ export default function Home(){
         <button className="primary full" disabled={busy} onClick={()=>void run(async()=>{
          if(!openPayment)throw Error('Không có khoản nợ.');
          const money=payMoney.trim()?Number(payMoney.replace(/[.,\s]/g,'')):openPayment.amount;
-         const proof=paymentProof?await uploadReceipt(client,groupId,userId,await paymentProof.arrayBuffer(),paymentProof.name.split('.').pop()):null;
+         const proof=paymentProof?await uploadReceipt(client,groupId,userId,await compressImage(paymentProof),'jpg'):null;
          await reportPayment(client,groupId,openPayment.to,money,paymentMode,proof);
          setPayMoney('');setPaymentProof(null);await refreshLedger(groupId);
         },'Đã gửi thông báo. Chỉ khi bên nhận xác thực thì công nợ mới giảm.')}>Báo đã trả tiền</button></>:<p className="hint">Hiện bạn không còn khoản phải trả.</p>}</div>
