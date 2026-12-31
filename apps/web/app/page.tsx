@@ -20,6 +20,7 @@ const localDate=()=>{
  const d=new Date();
  return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
 };
+const displayDate=(v:string)=>v.split('-').reverse().join('/');
 const startMonth=()=>localDate().slice(0,7)+'-01';
 type Preview={start:string;end:string;opening:SoloBalance[];ending:SoloBalance[]};
 export default function Home(){
@@ -63,7 +64,19 @@ export default function Home(){
  const [rangeStart,setRangeStart]=useState(startMonth());
  const [rangeEnd,setRangeEnd]=useState(localDate());
  const [preview,setPreview]=useState<Preview|null>(null);
+ const [periodBills,setPeriodBills]=useState<SoloBill[]>([]);
+ const [periodError,setPeriodError]=useState('');
+ const [periodLoading,setPeriodLoading]=useState(false);
+ const [periodPage,setPeriodPage]=useState(0);
+ const [periodMore,setPeriodMore]=useState(false);
  const requestRef=useRef(0);
+ useEffect(()=>{setPeriodPage(0);},[groupId,rangeStart,rangeEnd]);
+ useEffect(()=>{
+  if(tab!=='debt'||!groupId)return;
+  let live=true;setPeriodLoading(true);setPeriodError('');setPeriodBills([]);
+  soloBills(client,groupId,periodPage,rangeStart,rangeEnd).then(r=>{if(live){setPeriodBills(r.rows);setPeriodMore(r.hasMore);}}).catch(e=>{if(live)setPeriodError(e instanceof Error?e.message:'Không tải được hóa đơn');}).finally(()=>{if(live)setPeriodLoading(false);});
+  return ()=>{live=false;};
+ },[client,tab,groupId,periodPage,rangeStart,rangeEnd,bills]);
  const active=groups.find(g=>g.id===groupId);
  const names=useCallback((id:string)=>members.find(m=>m.id===id)?.name||id.slice(0,8),[members]);
  const bMap=useMemo(()=>new Map(balances.map(b=>[b.member_id,Number(b.balance_vnd)])),[balances]);
@@ -149,11 +162,11 @@ export default function Home(){
  const previewEnd=new Map(preview?.ending.map(b=>[b.member_id,Number(b.balance_vnd)])||[]);
  const closePeriod=()=>void run(async()=>{
   validateDateRange(rangeStart,rangeEnd);
-  if(!window.confirm('Chốt công nợ từ '+rangeStart+' đến '+rangeEnd+'? Hóa đơn và thanh toán trước ngày chốt sẽ bị khóa. Nợ chưa trả vẫn chuyển sang kỳ sau.'))return;
+  if(!window.confirm('Chốt công nợ từ '+displayDate(rangeStart)+' đến '+displayDate(rangeEnd)+'? Hóa đơn và thanh toán trước ngày chốt sẽ bị khóa. Nợ chưa trả vẫn chuyển sang kỳ sau.'))return;
   await soloClose(client,groupId,rangeStart,rangeEnd);
   await refresh(groupId);await seePeriod();
  },'Đã chốt kỳ. Nợ chưa trả vẫn giữ nguyên.');
- const inputDate=(label:string,value:string,set:(v:string)=>void)=><label>{label}<input type="date" value={value} onChange={e=>set(e.target.value)}/></label>;
+ const inputDate=(label:string,value:string,set:(v:string)=>void)=><label>{label}<input type="date" value={value} onChange={e=>set(e.target.value)}/><small>{displayDate(value)}</small></label>;
  const title=tabs.find(t=>t[0]===tab)?.[1];
  const debtors=balances.filter(b=>Number(b.balance_vnd)<0);
  const creditors=balances.filter(b=>Number(b.balance_vnd)>0);
@@ -222,7 +235,7 @@ export default function Home(){
        {(bMap.get(m.id)||0)<0?'Cần trả ':'Được nhận '}{money(Math.abs(bMap.get(m.id)||0))}</strong></div>)}
      <h2>Hóa đơn gần đây</h2>
      {bills.slice(0,5).map(b=><button className="billcard" key={b.id} onClick={()=>{setSelectedBill(b.id);setTab('bills');}}>
-      <span><b>{b.shop||'Đi chợ'}</b><small>{b.purchased_at} · {names(b.payer_id)} ứng tiền</small></span>
+      <span><b>{b.shop||'Đi chợ'}</b><small>{displayDate(b.purchased_at)} · {names(b.payer_id)} ứng tiền</small></span>
       <strong>{money(b.total_vnd)}</strong></button>)}
     </>}
     {tab==='bills'&&groupId&&<>
@@ -236,7 +249,7 @@ export default function Home(){
      </div>
      <div className="toolbar"><h2>Danh sách hóa đơn · Trang {page+1}</h2><button className="primary" onClick={newBill}>＋ Thêm hóa đơn</button></div>
      {bills.map(b=><section className="panel" key={b.id}><button className="billcard" onClick={()=>setSelectedBill(old=>old===b.id?null:b.id)}>
-      <span><b>{b.shop||'Đi chợ'}</b><small>{b.purchased_at} · {names(b.payer_id)} trả trước · {b.solo_bill_shares.map(x=>names(x.member_id)).join(', ')}</small></span>
+      <span><b>{b.shop||'Đi chợ'}</b><small>{displayDate(b.purchased_at)} · {names(b.payer_id)} trả trước · {b.solo_bill_shares.map(x=>names(x.member_id)).join(', ')}</small></span>
       <strong>{money(b.total_vnd)}</strong></button>
       {selectedBill===b.id&&<>
        {b.solo_bill_items.map(i=><div className="line" key={i.id}><span>{i.name} × {i.quantity}</span><b>{money(i.quantity*Number(i.unit_price_vnd))}</b></div>)}
@@ -301,7 +314,7 @@ export default function Home(){
       <div className="grid2">{inputDate('Từ ngày',rangeStart,setRangeStart)}{inputDate('Đến ngày',rangeEnd,setRangeEnd)}</div>
       <div className="actions"><button className="soft" onClick={()=>void run(seePeriod)}>Xem công nợ kỳ này</button>
        <button className="primary" disabled={working} onClick={closePeriod}>Chốt kỳ ngày đã chọn</button></div>
-      {preview&&<><h2>Kỳ {preview.start} → {preview.end}</h2>
+      {preview&&<><h2>Kỳ {displayDate(preview.start)} → {displayDate(preview.end)}</h2>
        <div className="tablewrap"><table><thead><tr><th>Thành viên</th><th className="right">Đầu kỳ</th><th className="right">Phát sinh ròng</th><th className="right">Cuối kỳ</th></tr></thead><tbody>
        {members.map(m=>{const opening=previewMap.get(m.id)||0,ending=previewEnd.get(m.id)||0;
         return <tr key={m.id}><td>{m.name}</td><td className="right">{money(opening)}</td>
@@ -309,16 +322,25 @@ export default function Home(){
        </tbody></table></div>
        <p className="hint">Số dư cuối kỳ gồm cả dư đầu kỳ. Không xóa nợ khi chốt. Kỳ sau bắt đầu với số dư này.</p></>}
       <h2>Các kỳ đã chốt</h2>
-      {periods.map(p=><div className="line" key={p.id}><span>{p.start_date} → {p.end_date}</span>
+      {periods.map(p=><div className="line" key={p.id}><span>{displayDate(p.start_date)} → {displayDate(p.end_date)}</span>
        <button className="soft" onClick={()=>{setRangeStart(p.start_date);setRangeEnd(p.end_date);
         void run(async()=>{const [opening,ending]=await Promise.all([
          soloBalances(client,groupId,dateBefore(p.start_date)),soloBalances(client,groupId,p.end_date)
         ]);setPreview({start:p.start_date,end:p.end_date,opening,ending});});}}>Xem sổ kỳ</button></div>)}
       {!periods.length&&<p className="hint">Chưa chốt kỳ nào. Mày có thể chọn 22/12–18/01 hoặc bất kỳ ngày nào.</p>}
      </section>
+     <section className="panel"><h2>Chi tiết chi tiêu trong kỳ</h2>
+      <p className="hint">{displayDate(rangeStart)} – {displayDate(rangeEnd)}</p>
+      {periodLoading?<p>Đang tải…</p>:periodError?<p role="alert">{periodError}</p>:<>
+      <div className="tablewrap"><table style={{minWidth:560}}><thead><tr><th>Ngày chi</th><th>Người chi</th><th>Số tiền (nội dung)</th><th>Nhận chia</th></tr></thead><tbody>
+      {[...periodBills].reverse().map(b=><tr key={b.id}><td style={{whiteSpace:'nowrap'}}>{displayDate(b.purchased_at)}</td><td>{names(b.payer_id)}</td><td><b>{money(b.total_vnd)}</b><div>({b.solo_bill_items.map(i=>i.name).join(', ')})</div></td><td>{b.solo_bill_shares.map(x=>names(x.member_id)).join(', ')}</td></tr>)}
+      <tr><td colSpan={2}><b>Tổng trang</b></td><td><b>{money(periodBills.reduce((n,b)=>n+Number(b.total_vnd),0))}</b></td><td/></tr></tbody></table></div>
+      {!periodBills.length&&<p>Không có hóa đơn trong kỳ.</p>}
+      <div className="actions"><button className="soft" disabled={!periodPage} onClick={()=>setPeriodPage(p=>p-1)}>Trang trước</button><span>Trang {periodPage+1}</span><button className="soft" disabled={!periodMore} onClick={()=>setPeriodPage(p=>p+1)}>Trang sau</button></div></>}
+     </section>
      <section className="panel"><h2>Nhật ký thanh toán</h2>
       {payments.map(p=><div className="line" key={p.id}><span><b>{names(p.sender_id)} → {names(p.receiver_id)}</b>
-       <small style={{display:'block'}}>{p.paid_on} · {p.method==='cash'?'Tiền mặt':'Chuyển khoản'} {p.note&&'· '+p.note}</small></span>
+       <small style={{display:'block'}}>{displayDate(p.paid_on)} · {p.method==='cash'?'Tiền mặt':'Chuyển khoản'} {p.note&&'· '+p.note}</small></span>
        <b>{money(p.amount_vnd)}</b></div>)}
       {!payments.length&&<p className="hint">Chưa có khoản thanh toán.</p>}
      </section>
