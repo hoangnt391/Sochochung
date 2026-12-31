@@ -2,6 +2,7 @@
 
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {authClient} from '../lib/supabase';
+import {BankAccountsPanel,PaymentPanel} from './components/PaymentPanel';
 import {useAuthIdentity} from './components/AuthGate';
 import {parseQuickEntry} from '../../../packages/core/src/index';
 import {receiptOcrToQuickEntry} from '../../../packages/core/src/ocr';
@@ -9,7 +10,7 @@ import {
  type SoloGroup,type SoloMember,type SoloBill,type SoloBalance,type SoloPayment,type SoloPeriod,
  SOLO_PAGE_SIZE,validDate,dateBefore,validateDateRange,money,
  soloGroups,soloCreateGroup,soloDeleteGroup,soloMembers,soloAddMember,soloRenameMember,
- soloBills,soloSaveBill,soloDeleteBill,soloBalances,soloPayments,soloPay,soloPeriods,soloClose,outstanding
+ soloBills,soloSaveBill,soloDeleteBill,soloBalances,soloPayments,soloPeriods,soloClose,outstanding
 } from '../../../packages/core/src/solo';
 
 type Tab='home'|'bills'|'new'|'debt'|'groups';
@@ -55,12 +56,6 @@ export default function Home(){
  const [shop,setShop]=useState('');
  const [raw,setRaw]=useState('');
  const [note,setNote]=useState('');
- const [sender,setSender]=useState('');
- const [receiver,setReceiver]=useState('');
- const [amount,setAmount]=useState('');
- const [paidDate,setPaidDate]=useState(localDate());
- const [method,setMethod]=useState<'cash'|'bank'>('cash');
- const [paymentNote,setPaymentNote]=useState('');
  const [rangeStart,setRangeStart]=useState(startMonth());
  const [rangeEnd,setRangeEnd]=useState(localDate());
  const [preview,setPreview]=useState<Preview|null>(null);
@@ -145,11 +140,6 @@ export default function Home(){
   setBillId(null);setSelectedBill(result);setTab('bills');setPage(0);
   await refresh(groupId,0);
  },'Hóa đơn đã lưu. Công nợ cập nhật tự động.');
- const recordPayment=()=>void run(async()=>{
-  const n=Number(amount.replace(/[\s.,]/g,''));
-  await soloPay(client,{groupId,senderId:sender,receiverId:receiver,amount:n,date:paidDate,method,note:paymentNote});
-  setAmount('');setPaymentNote('');await refresh(groupId);
- },'Đã ghi thanh toán. Nếu trả thiếu, số nợ còn lại được cộng dồn sang kỳ sau.');
  const seePeriod=async()=>{
   if(!groupId)return;
   validateDateRange(rangeStart,rangeEnd);
@@ -221,6 +211,7 @@ export default function Home(){
        </div>)}
        <p className="hint">Thành viên là tên do mày tự nhập. Không đăng nhập, không gửi lời mời, không có kết nối Realtime từ các thành viên.</p>
       </div>}
+      {groupId&&<BankAccountsPanel key={groupId} client={client} groupId={groupId} members={members}/>}
     </>}
     {tab==='home'&&groupId&&<>
      <section className="hero"><div>Công nợ nhóm · tính cả các kỳ trước</div>
@@ -296,20 +287,7 @@ export default function Home(){
        {(bMap.get(m.id)||0)<0?'−':'+'}{money(Math.abs(bMap.get(m.id)||0))}</b></div>)}
       <p className="hint">Số âm là cần trả, số dương là được nhận. Tổng hai phía cân bằng.</p>
      </div>
-     <div className="panel"><h2>Ghi nhận thanh toán</h2>
-      <p className="hint">Mày ghi thay mọi người, không cần SMS, chờ xác nhận hay truy cập tài khoản của họ.</p>
-      <label>Ai trả tiền?<select value={sender} onChange={e=>setSender(e.target.value)}>
-       <option value="">Chọn người còn nợ</option>{debtors.map(b=><option key={b.member_id} value={b.member_id}>{names(b.member_id)} · nợ {money(-b.balance_vnd)}</option>)}</select></label>
-      <label>Trả cho ai?<select value={receiver} onChange={e=>setReceiver(e.target.value)}>
-       <option value="">Chọn người cần nhận</option>{creditors.map(b=><option key={b.member_id} value={b.member_id}>{names(b.member_id)} · nhận {money(b.balance_vnd)}</option>)}</select></label>
-      <label>Số tiền đã trả (VNĐ)<input inputMode="numeric" value={amount} onChange={e=>setAmount(e.target.value)} placeholder="Ví dụ 50000"/></label>
-      {inputDate('Ngày thanh toán',paidDate,setPaidDate)}
-      <label>Hình thức<select value={method} onChange={e=>setMethod(e.target.value as 'cash'|'bank')}>
-       <option value="cash">Tiền mặt</option><option value="bank">Chuyển khoản</option></select></label>
-      <label>Ghi chú<input value={paymentNote} maxLength={500} onChange={e=>setPaymentNote(e.target.value)}/></label>
-      <button className="primary full" disabled={working||!sender||!receiver||!amount.trim()} onClick={recordPayment}>Xác nhận đã thanh toán</button>
-      <p className="hint">Nếu trả thiếu, hệ thống chỉ trừ phần đã trả; số còn lại tự chuyển sang kỳ sau.</p>
-     </div></div>
+     <PaymentPanel key={groupId} client={client} groupId={groupId} members={members} balances={balances} refresh={()=>refresh(groupId)} openAccounts={()=>setTab('groups')}/></div>
      <section className="panel"><h2>Xem và chốt công nợ theo ngày nhận lương</h2>
       <div className="grid2">{inputDate('Từ ngày',rangeStart,setRangeStart)}{inputDate('Đến ngày',rangeEnd,setRangeEnd)}</div>
       <div className="actions"><button className="soft" onClick={()=>void run(seePeriod)}>Xem công nợ kỳ này</button>

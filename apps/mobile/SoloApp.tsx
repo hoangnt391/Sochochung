@@ -6,6 +6,8 @@ import {
 import * as ImagePicker from 'expo-image-picker';
 import {extractTextFromImage,isSupported as ocrSupported} from 'expo-text-extractor';
 import {File} from 'expo-file-system';
+import {BankAccountsPanel,PaymentPanel} from './PaymentPanel';
+import {dateVN,dateISO} from '../../packages/core/src/payment';
 import {mobileAuth} from './supabase';
 import {parseQuickEntry} from '../../packages/core/src/index';
 import {receiptOcrToQuickEntry} from '../../packages/core/src/ocr';
@@ -13,7 +15,7 @@ import {
  type SoloGroup,type SoloMember,type SoloBill,type SoloBalance,type SoloPayment,type SoloPeriod,
  SOLO_PAGE_SIZE,validDate,dateBefore,validateDateRange,money,soloGroups,soloCreateGroup,
  soloDeleteGroup,soloMembers,soloAddMember,soloRenameMember,soloBills,soloSaveBill,
- soloDeleteBill,soloBalances,soloPayments,soloPay,soloPeriods,soloClose,outstanding
+ soloDeleteBill,soloBalances,soloPayments,soloPeriods,soloClose,outstanding
 } from '../../packages/core/src/solo';
 
 type Identity={userId:string;email:string|null;signOut:()=>Promise<void>;configured:boolean};
@@ -70,15 +72,19 @@ export default function SoloApp({identity}:{identity:Identity}){
  const [note,setNote]=useState('');
  const [date,setDate]=useState(today());
  const [expanded,setExpanded]=useState<string|null>(null);
- const [sender,setSender]=useState('');
- const [receiver,setReceiver]=useState('');
- const [amount,setAmount]=useState('');
- const [paidDate,setPaidDate]=useState(today());
- const [method,setMethod]=useState<'cash'|'bank'>('cash');
- const [paymentNote,setPaymentNote]=useState('');
  const [start,setStart]=useState(firstOfMonth());
  const [end,setEnd]=useState(today());
  const [preview,setPreview]=useState<Preview|null>(null);
+ const [periodBills,setPeriodBills]=useState<SoloBill[]>([]);
+ const [periodPage,setPeriodPage]=useState(0),[periodMore,setPeriodMore]=useState(false);
+ const [periodLoading,setPeriodLoading]=useState(false),[periodError,setPeriodError]=useState('');
+ useEffect(()=>{setPeriodPage(0);},[groupId,start,end]);
+ useEffect(()=>{
+  if(tab!=='debt'||!groupId||!validDate(start)||!validDate(end)||start>end){setPeriodBills([]);setPeriodMore(false);setPeriodLoading(false);setPeriodError('');return;}
+  let active=true;setPeriodLoading(true);setPeriodError('');setPeriodBills([]);
+  soloBills(client,groupId,periodPage,start,end).then(r=>{if(active){setPeriodBills(r.rows);setPeriodMore(r.hasMore);}}).catch(e=>{if(active)setPeriodError(e instanceof Error?e.message:'Không tải được hóa đơn.');}).finally(()=>{if(active)setPeriodLoading(false);});
+  return()=>{active=false;};
+ },[client,tab,groupId,start,end,periodPage,bills]);
  const requestRef=useRef(0);
  const active=groups.find(g=>g.id===groupId);
  const parsed=useMemo(()=>parseQuickEntry(raw),[raw]);
@@ -163,11 +169,6 @@ export default function SoloApp({identity}:{identity:Identity}){
   setBillId(null);setPage(0);setTab('bills');
   await refresh(groupId,0);
  },'Đã lưu hóa đơn và tính lại công nợ.');
- const payNow=()=>void run(async()=>{
-  const n=Number(amount.replace(/[\s.,]/g,''));
-  await soloPay(client,{groupId,senderId:sender,receiverId:receiver,amount:n,date:paidDate,method,note:paymentNote});
-  setAmount('');setPaymentNote('');await refresh(groupId);
- },'Đã trừ công nợ theo số thực trả. Số còn thiếu chuyển sang kỳ sau.');
  const seePeriod=async()=>{
   validateDateRange(start,end);
   const [opening,ending]=await Promise.all([
@@ -178,9 +179,9 @@ export default function SoloApp({identity}:{identity:Identity}){
  const previewStart=new Map(preview?.opening.map(b=>[b.member_id,Number(b.balance_vnd)])||[]);
  const previewEnd=new Map(preview?.ending.map(b=>[b.member_id,Number(b.balance_vnd)])||[]);
  const close=()=>Alert.alert('Chốt công nợ?',
-  'Khóa hóa đơn, thanh toán trước ngày '+end+'. Nợ còn thiếu vẫn chuyển kỳ sau.',[
+  'Khóa hóa đơn, thanh toán trước ngày '+dateVN(end)+'. Nợ còn thiếu vẫn chuyển kỳ sau.',[
   {text:'Hủy',style:'cancel'},
-  {text:'Chốt kỳ',onPress:()=>void run(async()=>{await soloClose(client,groupId,start,end);await refresh(groupId);await seePeriod();},'Đã chốt kỳ '+start+' → '+end)}
+  {text:'Chốt kỳ',onPress:()=>void run(async()=>{await soloClose(client,groupId,start,end);await refresh(groupId);await seePeriod();},'Đã chốt kỳ '+dateVN(start)+' → '+dateVN(end))}
  ]);
  const heading=(s:string)=><Text style={styles.heading}>{s}</Text>;
  const line=(label:string,value:string,col?:'negative'|'positive')=><View style={styles.line}><Text style={styles.lineLabel}>{label}</Text>
@@ -220,6 +221,7 @@ export default function SoloApp({identity}:{identity:Identity}){
     {members.map(m=><View style={styles.line} key={m.id}><Text style={styles.lineLabel}>{m.name}</Text>
      <Pressable onPress={()=>{setRenaming(m.id);setNameMember(m.name);}}><Text style={styles.link}>Đổi tên</Text></Pressable></View>)}
    </Card>}
+   {groupId&&<BankAccountsPanel key={groupId} client={client} groupId={groupId} members={members}/>}
   </>;
   if(!groupId)return groupRequired();
   if(tab==='home')return <>
@@ -235,13 +237,13 @@ export default function SoloApp({identity}:{identity:Identity}){
    </Card>
    {heading('Hóa đơn gần đây')}
    {bills.slice(0,6).map(b=><Pressable key={b.id} onPress={()=>{setExpanded(b.id);setTab('bills')}}><Card>
-    {line(b.shop||'Đi chợ',money(Number(b.total_vnd)))}<Text style={styles.hint}>{b.purchased_at} · {names(b.payer_id)} ứng tiền</Text>
+    {line(b.shop||'Đi chợ',money(Number(b.total_vnd)))}<Text style={styles.hint}>{dateVN(b.purchased_at)} · {names(b.payer_id)} ứng tiền</Text>
    </Card></Pressable>)}
   </>;
   if(tab==='bills')return <>
    <Card>{heading('Lọc hóa đơn theo khoảng ngày')}
-    <Entry label="Từ ngày (YYYY-MM-DD)" value={filterFrom} change={setFilterFrom} placeholder="2026-12-01"/>
-    <Entry label="Đến ngày (YYYY-MM-DD)" value={filterTo} change={setFilterTo} placeholder="2026-12-31"/>
+    <Entry label="Từ ngày (DD/MM/YYYY)" value={dateVN(filterFrom)} change={v=>setFilterFrom(dateISO(v))} placeholder="01/12/2026"/>
+    <Entry label="Đến ngày (DD/MM/YYYY)" value={dateVN(filterTo)} change={v=>setFilterTo(dateISO(v))} placeholder="31/12/2026"/>
     <View style={styles.two}><Button secondary onPress={()=>{
      try{if(filterFrom&&filterTo)validateDateRange(filterFrom,filterTo);
       if(filterFrom&&!validDate(filterFrom)||filterTo&&!validDate(filterTo))throw Error('Ngày không hợp lệ');
@@ -254,7 +256,7 @@ export default function SoloApp({identity}:{identity:Identity}){
    {heading('Hóa đơn · Trang '+(page+1))}
    {bills.map(b=><Card key={b.id}><Pressable onPress={()=>setExpanded(v=>v===b.id?null:b.id)}>
     {line(b.shop||'Đi chợ',money(Number(b.total_vnd)))}
-    <Text style={styles.hint}>{b.purchased_at} · {names(b.payer_id)} ứng · {b.solo_bill_shares.map(x=>names(x.member_id)).join(', ')}</Text>
+    <Text style={styles.hint}>{dateVN(b.purchased_at)} · {names(b.payer_id)} ứng · {b.solo_bill_shares.map(x=>names(x.member_id)).join(', ')}</Text>
    </Pressable>
    {expanded===b.id&&<>
     {b.solo_bill_items.map(i=><View key={i.id}>{line(i.name+' × '+i.quantity,money(i.quantity*Number(i.unit_price_vnd)))}</View>)}
@@ -273,7 +275,7 @@ export default function SoloApp({identity}:{identity:Identity}){
   </>;
   if(tab==='new')return <>
    <Card>{heading(billId?'Sửa hóa đơn':'Thêm hóa đơn')}
-    <Entry label="Ngày mua YYYY-MM-DD" value={date} change={setDate} placeholder="2026-12-31"/>
+    <Entry label="Ngày mua DD/MM/YYYY" value={dateVN(date)} change={v=>setDate(dateISO(v))} placeholder="31/12/2026"/>
     <Entry label="Cửa hàng" value={shop} change={setShop} placeholder="Chợ buổi sáng"/>
     {selectMember('Ai ứng tiền?',payer,setPayer,members)}
     <Entry label="Nhập các món, mỗi dòng một món" value={raw} change={setRaw}
@@ -301,27 +303,13 @@ export default function SoloApp({identity}:{identity:Identity}){
      (bmap.get(m.id)||0)<0?'negative':'positive'))}
     <Text style={styles.hint}>Âm: còn nợ; dương: cần được nhận. Trả thiếu sẽ không mất nợ.</Text>
    </Card>
-   <Card>{heading('Ghi nhận ai trả tiền cho ai')}
-    <Text style={styles.hint}>Mày ghi trực tiếp, không cần các thành viên xác nhận hoặc đăng nhập.</Text>
-    {selectMember('Người thanh toán (còn nợ)',sender,setSender,
-     members.filter(m=>debtors.some(d=>d.member_id===m.id)))}
-    {selectMember('Người nhận tiền',receiver,setReceiver,
-     members.filter(m=>creditors.some(d=>d.member_id===m.id)))}
-    <Entry label="Số tiền thực trả (VNĐ)" value={amount} change={setAmount} number placeholder="50000"/>
-    <Entry label="Ngày trả YYYY-MM-DD" value={paidDate} change={setPaidDate}/>
-    <Text style={styles.label}>Hình thức thanh toán</Text>
-    <View style={styles.two}><Button secondary={method!=='cash'} onPress={()=>setMethod('cash')}>Tiền mặt</Button>
-     <Button secondary={method!=='bank'} onPress={()=>setMethod('bank')}>Chuyển khoản</Button></View>
-    <Entry label="Ghi chú" value={paymentNote} change={setPaymentNote}/>
-    <Button disabled={busy||!sender||!receiver||!amount.trim()} onPress={payNow}>✓ Xác nhận đã thanh toán</Button>
-    <Text style={styles.hint}>Chỉ trừ số tiền thực trả. Nợ còn lại tự chuyển kỳ sau.</Text>
-   </Card>
+   <PaymentPanel key={groupId} client={client} groupId={groupId} members={members} balances={balances} refresh={()=>refresh(groupId)} openAccounts={()=>setTab('groups')}/>
    <Card>{heading('Công nợ theo kỳ lương tùy chọn')}
-    <Entry label="Bắt đầu YYYY-MM-DD" value={start} change={setStart}/>
-    <Entry label="Kết thúc YYYY-MM-DD" value={end} change={setEnd}/>
+    <Entry label="Bắt đầu DD/MM/YYYY" value={dateVN(start)} change={v=>setStart(dateISO(v))}/>
+    <Entry label="Kết thúc DD/MM/YYYY" value={dateVN(end)} change={v=>setEnd(dateISO(v))}/>
     <Button secondary onPress={()=>void run(seePeriod)}>Xem công nợ khoảng ngày</Button>
     {preview&&<>
-     <Text style={styles.hint}>Kỳ {preview.from} → {preview.to}</Text>
+     <Text style={styles.hint}>Kỳ {dateVN(preview.from)} → {dateVN(preview.to)}</Text>
      {members.map(m=>{const opening=previewStart.get(m.id)||0;const ending=previewEnd.get(m.id)||0;
       return <View key={m.id} style={styles.periodRow}><Text style={styles.strong}>{m.name}</Text>
        <Text style={styles.hint}>Đầu kỳ: {money(opening)} | Phát sinh: {money(ending-opening)}</Text>
@@ -337,12 +325,32 @@ export default function SoloApp({identity}:{identity:Identity}){
       soloBalances(client,groupId,dateBefore(p.start_date)),soloBalances(client,groupId,p.end_date)
      ]);
      setPreview({from:p.start_date,to:p.end_date,opening,ending});
-    })}><Text style={styles.link}>{p.start_date} → {p.end_date}　Xem</Text></Pressable>)}
+    })}><Text style={styles.link}>{dateVN(p.start_date)} → {dateVN(p.end_date)}　Xem</Text></Pressable>)}
+   </Card>
+   <Card>{heading('Chi tiết chi tiêu trong kỳ')}
+    <Text style={styles.hint}>{dateVN(start)} – {dateVN(end)}</Text>
+    {periodLoading?<ActivityIndicator color={GREEN}/>:periodError?<Text style={{color:RED}}>{periodError}</Text>:<>
+     <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator={true}>
+      <View style={{minWidth:650}}>
+       <View style={{flexDirection:'row',backgroundColor:'#e8f3eb',padding:9}}>
+        {['Ngày chi','Người chi','Số tiền (nội dung)','Nhận chia'].map((t,i)=><Text key={t} style={{width:[110,115,235,170][i],fontWeight:'700',color:INK}}>{t}</Text>)}
+       </View>
+       {[...periodBills].reverse().map(b=><View key={b.id} style={{flexDirection:'row',padding:9,borderBottomWidth:1,borderColor:'#e4ece5'}}>
+        <Text style={{width:110,color:INK}}>{dateVN(b.purchased_at)}</Text><Text style={{width:115,color:INK}}>{names(b.payer_id)}</Text>
+        <View style={{width:235,paddingRight:10}}><Text style={styles.strong}>{money(b.total_vnd)}</Text><Text style={styles.hint}>({b.solo_bill_items.map(i=>i.name).join(', ')})</Text></View>
+        <Text style={{width:170,color:INK}}>{b.solo_bill_shares.map(x=>names(x.member_id)).join(', ')}</Text>
+       </View>)}
+      </View>
+     </ScrollView>
+     <Text style={styles.strong}>Tổng trang: {money(periodBills.reduce((n,b)=>n+Number(b.total_vnd),0))}</Text>
+     {!periodBills.length&&<Text style={styles.hint}>Không có hóa đơn trong kỳ.</Text>}
+     <View style={styles.two}><Button secondary disabled={!periodPage} onPress={()=>setPeriodPage(p=>p-1)}>Trang trước</Button><Button secondary disabled={!periodMore} onPress={()=>setPeriodPage(p=>p+1)}>Trang sau</Button></View><Text style={styles.hint}>Trang {periodPage+1}</Text>
+    </>}
    </Card>
    <Card>{heading('Lịch sử thanh toán')}
     {payments.slice(0,100).map(p=><View key={p.id} style={styles.periodRow}>
      {line(names(p.sender_id)+' → '+names(p.receiver_id),money(p.amount_vnd))}
-     <Text style={styles.hint}>{p.paid_on} · {p.method==='bank'?'Chuyển khoản':'Tiền mặt'} {p.note}</Text>
+     <Text style={styles.hint}>{dateVN(p.paid_on)} · {p.method==='bank'?'Chuyển khoản':'Tiền mặt'} {p.note}</Text>
     </View>)}
     {!payments.length&&<Text style={styles.hint}>Chưa có khoản thanh toán.</Text>}
    </Card>

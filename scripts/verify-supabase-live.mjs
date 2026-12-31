@@ -13,7 +13,7 @@ if (!/^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(base) || !apiKey.startsWith('sb
 }
 const tables=['profiles','friend_requests','friendships','groups','group_members',
  'group_invites','group_period_closures','bills','bill_items','bill_shares','payments','bank_qrs','audit_events',
- 'solo_groups','solo_members','solo_bills','solo_bill_items','solo_bill_shares','solo_payments','solo_periods'];
+ 'solo_groups','solo_members','solo_bills','solo_bill_items','solo_bill_shares','solo_payments','solo_periods','solo_bank_accounts','solo_payment_bills'];
 const fail=[];
 let ok=0;
 for(const table of tables){

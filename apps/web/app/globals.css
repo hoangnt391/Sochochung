@@ -37,3 +37,12 @@
 .groupSelect{width:min(260px,75vw)}.checkboxLabel{display:flex;align-items:center;gap:10px;line-height:1.5}
 .checkboxLabel input[type=checkbox]{width:20px;height:20px;flex:0 0 auto}
 @media(max-width:800px){.editor{display:flex;flex-direction:column;align-items:stretch}.editor>.panel{min-width:0;width:100%}.content{padding-bottom:120px}.topbar h1{font-size:19px}.topbar{min-width:0}.groupSelect{max-width:100%}.billcard{flex-wrap:wrap}.tablewrap{max-width:100%}}
+
+/* Account management and payment receipt layout. */
+.paymentPanel{min-width:0;overflow-wrap:anywhere}.paymentPanel h3{font-size:15px;margin:18px 0 12px}
+.payModes{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0 12px}
+.paymentReceipt{border:1px solid #cce0d2;background:#fff;border-radius:14px;padding:16px;margin:15px 0;text-align:center;overflow-wrap:anywhere}
+.receiptBrand{color:#176b4d;font-weight:850;letter-spacing:1px;font-size:12px}
+.paymentReceipt h3{margin:8px 0 14px}.paymentReceipt p{margin:8px 0}.paymentQr{display:block;width:min(100%,280px);height:auto;margin:16px auto;background:white}
+.accountRow{border-bottom:1px solid #dce8de;padding:10px 0;overflow-wrap:anywhere}.accountRow p{margin:6px 0;font-size:13px}.accountRow .actions{margin:8px 0}
+.splitCols{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}@media(max-width:800px){.splitCols{grid-template-columns:minmax(0,1fr)}}
