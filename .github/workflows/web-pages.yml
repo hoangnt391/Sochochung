@@ -44,6 +44,8 @@ jobs:
           npm test
           npm run check:web
           npm run build:web
+      - name: Block deployment until Solo Owner SQL 005 is installed
+        run: node scripts/verify-supabase-live.mjs
       - name: Ensure export is present
         run: |
           test -f apps/web/out/index.html
