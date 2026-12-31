@@ -63,18 +63,33 @@ export async function soloRenameMember(client:SupabaseClient,memberId:string,nam
  const {error}=await client.rpc('solo_rename_member',{p_member:memberId,p_name:name.trim()});
  if(error)throw new Error(error.message);
 }
-export async function soloBills(client:SupabaseClient,groupId:string,page=0,from?:string,to?:string):Promise<{rows:SoloBill[];hasMore:boolean}>{
+export async function soloBills(client:SupabaseClient,groupId:string,page=0,from?:string,to?:string,payerId?:string):Promise<{rows:SoloBill[];hasMore:boolean}>{
  if(!Number.isSafeInteger(page)||page<0)throw new Error('Trang không hợp lệ');
  if(from&&to)validateDateRange(from,to);
  let query=client.from('solo_bills')
  .select('id,group_id,payer_id,purchased_at,shop,note,total_vnd,solo_bill_items(id,name,quantity,unit_price_vnd),solo_bill_shares(member_id,amount_vnd)')
  .eq('group_id',groupId).is('deleted_at',null);
+ if(payerId)query=query.eq('payer_id',payerId);
  if(from)query=query.gte('purchased_at',from);
  if(to)query=query.lte('purchased_at',to);
  const {data,error}=await query.order('purchased_at',{ascending:false}).order('id',{ascending:false})
  .range(page*SOLO_PAGE_SIZE,(page+1)*SOLO_PAGE_SIZE);
  const rows=unwrap(data,error) as SoloBill[];
  return {rows:rows.slice(0,SOLO_PAGE_SIZE),hasMore:rows.length>SOLO_PAGE_SIZE};
+}
+export async function soloBillTotals(client:SupabaseClient,groupId:string,from:string,to:string,payerId?:string){
+ validateDateRange(from,to);
+ let total=0,count=0;
+ const size=500;
+ for(let offset=0;;offset+=size){
+  let q=client.from('solo_bills').select('total_vnd').eq('group_id',groupId).is('deleted_at',null).gte('purchased_at',from).lte('purchased_at',to);
+  if(payerId)q=q.eq('payer_id',payerId);
+  const {data,error}=await q.order('id').range(offset,offset+size-1);
+  const rows=unwrap(data,error) as {total_vnd:number}[];
+  for(const row of rows)total+=Number(row.total_vnd);
+  count+=rows.length;
+  if(rows.length<size)return {total,count};
+ }
 }
 export async function soloSaveBill(client:SupabaseClient,input:{
  groupId:string;payerId:string;participants:string[];raw:string;date:string;shop:string;note:string;id?:string;
