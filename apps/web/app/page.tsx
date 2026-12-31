@@ -10,7 +10,7 @@ import {
  type SoloGroup,type SoloMember,type SoloBill,type SoloBalance,type SoloPayment,type SoloPeriod,
  SOLO_PAGE_SIZE,validDate,dateBefore,validateDateRange,money,
  soloGroups,soloCreateGroup,soloDeleteGroup,soloMembers,soloAddMember,soloRenameMember,
- soloBills,soloSaveBill,soloDeleteBill,soloBalances,soloPayments,soloPeriods,soloClose,outstanding
+ soloBills,soloBillTotals,soloSaveBill,soloDeleteBill,soloBalances,soloPayments,soloPeriods,soloClose,outstanding
 } from '../../../packages/core/src/solo';
 
 type Tab='home'|'bills'|'new'|'debt'|'groups';
@@ -59,19 +59,22 @@ export default function Home(){
  const [rangeStart,setRangeStart]=useState(startMonth());
  const [rangeEnd,setRangeEnd]=useState(localDate());
  const [preview,setPreview]=useState<Preview|null>(null);
+ const [periodPayer,setPeriodPayer]=useState('');
+ const [periodTotals,setPeriodTotals]=useState({total:0,count:0});
+ useEffect(()=>{setPeriodPayer('');},[groupId]);
  const [periodBills,setPeriodBills]=useState<SoloBill[]>([]);
  const [periodError,setPeriodError]=useState('');
  const [periodLoading,setPeriodLoading]=useState(false);
  const [periodPage,setPeriodPage]=useState(0);
  const [periodMore,setPeriodMore]=useState(false);
  const requestRef=useRef(0);
- useEffect(()=>{setPeriodPage(0);},[groupId,rangeStart,rangeEnd]);
+ useEffect(()=>{setPeriodPage(0);},[groupId,rangeStart,rangeEnd,periodPayer]);
  useEffect(()=>{
   if(tab!=='debt'||!groupId)return;
   let live=true;setPeriodLoading(true);setPeriodError('');setPeriodBills([]);
-  soloBills(client,groupId,periodPage,rangeStart,rangeEnd).then(r=>{if(live){setPeriodBills(r.rows);setPeriodMore(r.hasMore);}}).catch(e=>{if(live)setPeriodError(e instanceof Error?e.message:'Không tải được hóa đơn');}).finally(()=>{if(live)setPeriodLoading(false);});
+  Promise.all([soloBills(client,groupId,periodPage,rangeStart,rangeEnd,periodPayer||undefined),soloBillTotals(client,groupId,rangeStart,rangeEnd,periodPayer||undefined)]).then(([r,t])=>{if(live){setPeriodBills(r.rows);setPeriodMore(r.hasMore);setPeriodTotals(t);}}).catch(e=>{if(live)setPeriodError(e instanceof Error?e.message:'Không tải được hóa đơn');}).finally(()=>{if(live)setPeriodLoading(false);});
   return ()=>{live=false;};
- },[client,tab,groupId,periodPage,rangeStart,rangeEnd,bills]);
+ },[client,tab,groupId,periodPage,rangeStart,rangeEnd,periodPayer,bills]);
  const active=groups.find(g=>g.id===groupId);
  const names=useCallback((id:string)=>members.find(m=>m.id===id)?.name||id.slice(0,8),[members]);
  const bMap=useMemo(()=>new Map(balances.map(b=>[b.member_id,Number(b.balance_vnd)])),[balances]);
@@ -309,8 +312,10 @@ export default function Home(){
      </section>
      <section className="panel"><h2>Chi tiết chi tiêu trong kỳ</h2>
       <p className="hint">{displayDate(rangeStart)} – {displayDate(rangeEnd)}</p>
+ <label>Người chi<select value={periodPayer} onChange={e=>{setPeriodPage(0);setPeriodPayer(e.target.value);}}><option value="">Tất cả thành viên</option>{members.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
       {periodLoading?<p>Đang tải…</p>:periodError?<p role="alert">{periodError}</p>:<>
-      <div className="tablewrap"><table style={{minWidth:560}}><thead><tr><th>Ngày chi</th><th>Người chi</th><th>Số tiền (nội dung)</th><th>Nhận chia</th></tr></thead><tbody>
+      <p><b>Tổng đã chi: {money(periodTotals.total)}</b> · {periodTotals.count} hóa đơn</p>
+ <div className="tablewrap"><table style={{minWidth:560}}><thead><tr><th>Ngày chi</th><th>Người chi</th><th>Số tiền (nội dung)</th><th>Nhận chia</th></tr></thead><tbody>
       {[...periodBills].reverse().map(b=><tr key={b.id}><td style={{whiteSpace:'nowrap'}}>{displayDate(b.purchased_at)}</td><td>{names(b.payer_id)}</td><td><b>{money(b.total_vnd)}</b><div>({b.solo_bill_items.map(i=>i.name).join(', ')})</div></td><td>{b.solo_bill_shares.map(x=>names(x.member_id)).join(', ')}</td></tr>)}
       <tr><td colSpan={2}><b>Tổng trang</b></td><td><b>{money(periodBills.reduce((n,b)=>n+Number(b.total_vnd),0))}</b></td><td/></tr></tbody></table></div>
       {!periodBills.length&&<p>Không có hóa đơn trong kỳ.</p>}
