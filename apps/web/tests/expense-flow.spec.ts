@@ -17,7 +17,7 @@ test('form đăng ký xác nhận mật khẩu và không tạo tài khoản gi�
  await expect(page.getByRole('heading',{name:'Tạo tài khoản'})).toBeVisible();
  await expect(page.getByLabel('Email / Gmail')).toBeVisible();
  await expect(page.getByLabel('Xác nhận mật khẩu')).toBeVisible();
- await expect(page.getByRole('button',{name:'Tạo tài khoản'})).toBeDisabled();
+ await expect(page.locator('form').getByRole('button',{name:'Tạo tài khoản',exact:true})).toBeDisabled();
 });
 test('quên mật khẩu và chế độ một tài khoản chủ',async({page})=>{
  await page.goto('/');
