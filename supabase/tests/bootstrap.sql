@@ -24,3 +24,13 @@ insert into auth.users(id,email,email_confirmed_at,raw_user_meta_data) values
  ('00000000-0000-4000-8000-000000000001','an@example.com',now(),'{"display_name":"An"}'),
  ('00000000-0000-4000-8000-000000000002','binh@example.com',now(),'{"display_name":"Bình"}'),
  ('00000000-0000-4000-8000-000000000003','chi@example.com',now(),'{"display_name":"Chi"}');
+
+-- Supabase Auth fields used by the browser access panel.
+alter table auth.users add column deleted_at timestamptz;
+create table auth.sessions(
+ id uuid primary key, user_id uuid references auth.users(id),
+ user_agent text, updated_at timestamptz default now()
+);
+create function auth.jwt() returns jsonb language sql stable as $$
+ select coalesce(nullif(current_setting('request.jwt.claims',true),'')::jsonb,'{}'::jsonb)
+$$;
