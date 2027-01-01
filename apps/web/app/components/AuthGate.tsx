@@ -191,5 +191,81 @@ export function AuthGate({children}:{children:ReactNode}){
  if(!session||recovery){
    return <AuthForm configured recovery={recovery} onRecoveryComplete={()=>setRecovery(false)}/>;
  }
- return <AuthContext.Provider value={identity}><div key={identity.userId}>{children}</div></AuthContext.Provider>;
+ return <AuthContext.Provider value={identity}><WebAccess key={identity.userId}>{children}</WebAccess></AuthContext.Provider>;
+}
+
+type ClientRow={id:string;browser:string|null;agent:string|null;seen:string;current:boolean;locked:boolean;blocked:boolean};
+type AccountRow={id:string;email:string|null;self:boolean;blocked:boolean;devices:ClientRow[]|null};
+function clientName(raw:string|null){
+ const a=raw||'';
+ const os=/Windows/.test(a)?'Windows':/iPhone|iPad/.test(a)?'iOS':/Android/.test(a)?'Android':/Macintosh/.test(a)?'macOS':/okhttp/.test(a)?'Ứng dụng':'Khác';
+ return os+' · '+(/Edg/.test(a)?'Edge':/Chrome|CriOS/.test(a)?'Chrome':/Firefox/.test(a)?'Firefox':/Safari/.test(a)?'Safari':'Phiên đăng nhập');
+}
+function AccessPanel(){
+ const [rows,setRows]=useState<AccountRow[]>([]);
+ const [busy,setBusy]=useState(false);
+ const [error,setError]=useState('');
+ async function refresh(kind?:string,id?:string,block?:boolean,label?:string){
+  if(busy||!authClient)return;
+  if(kind&&!window.confirm((block?'Chặn ':'Mở chặn ')+label+' trên Web?'))return;
+  setBusy(true);setError('');
+  try{
+   const {data,error}=await authClient.rpc('scc_admin',kind?{kind_arg:kind,target_arg:id,block_arg:block}:{});
+   if(error||!Array.isArray(data?.users))throw Error();
+   setRows(data.users);
+  }catch{setError('Chưa xác nhận được kết quả. Hãy tải lại danh sách.');}
+  finally{setBusy(false);}
+ }
+ return <details style={{background:'#eef7f4',color:'#163e32',padding:'10px 16px',overflowWrap:'anywhere'}} onToggle={e=>{if(e.currentTarget.open)void refresh();}}>
+  <summary style={{cursor:'pointer',fontWeight:700}}>Quản trị · Tài khoản và thiết bị</summary>
+  <div style={{maxHeight:'70dvh',overflow:'auto',maxWidth:760,margin:'12px auto'}}>
+   <button className="soft" disabled={busy} onClick={()=>void refresh()}>{busy?'Đang cập nhật…':'Tải lại'} · {rows.length} tài khoản</button>
+   <p>Mỗi dòng là một phiên. Cùng mã trình duyệt có thể có nhiều phiên. Chặn trình duyệt áp dụng cho mọi tài khoản dùng mã đó. Xóa dữ liệu trình duyệt có thể tạo mã mới.</p>
+   <p>Thời gian là lần ghi nhận gần nhất, kể cả lần làm mới đăng nhập. Kiểm soát này áp dụng cho bản web mới.</p>
+   {error&&<p role="alert">{error}</p>}
+   {rows.map(u=><section key={u.id} style={{padding:14,background:'white',borderRadius:14,marginBottom:12}}>
+    <strong>{u.email||u.id} {u.self?'· Admin':u.blocked?'· Đã chặn':''}</strong>{' '}
+    {!u.self&&<button className="soft" disabled={busy} onClick={()=>void refresh('account',u.id,!u.blocked,u.email||u.id)}>{u.blocked?'Mở chặn':'Chặn'} tài khoản</button>}
+    {u.devices?.map(d=><div key={d.id} style={{borderTop:'1px solid #dae7e1',padding:'12px 0',marginTop:10}}>
+     <b>{clientName(d.agent)} {d.current?'· Phiên này':''}</b>
+     <div>{d.browser?'Trình duyệt '+d.browser.slice(0,8):'Chưa có mã trình duyệt'} · {new Date(d.seen).toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'})}</div>
+     {d.blocked&&<strong>Phiên bị chặn </strong>}{d.locked&&<strong>Trình duyệt bị chặn </strong>}
+     {!d.current&&d.browser&&<button disabled={busy||rows.some(r=>r.devices?.some(x=>x.current&&x.browser===d.browser))} className="soft" onClick={()=>void refresh('browser',d.browser!,!d.locked,'trình duyệt '+d.browser?.slice(0,8))}>{d.locked?'Mở chặn':'Chặn'} trình duyệt</button>}
+     {!d.current&&(!d.browser||d.blocked)&&<button disabled={busy} className="soft" onClick={()=>void refresh('session',d.id,!d.blocked,'phiên '+clientName(d.agent))}>{d.blocked?'Mở chặn':'Chặn'} phiên</button>}
+    </div>)}
+   </section>)}
+  </div>
+ </details>;
+}
+function WebAccess({children}:{children:ReactNode}){
+ const [state,setState]=useState<'wait'|'admin'|'ok'|'blocked'|'error'>('wait');
+ useEffect(()=>{
+  let done=false,running=false;
+  async function check(){
+   if(!authClient||running||done)return;
+   running=true;
+   try{
+    let device=localStorage.getItem('scc.browser.v1');
+    if(!device||!/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(device)){
+     device=crypto.randomUUID();localStorage.setItem('scc.browser.v1',device);
+    }
+    const {data,error}=await authClient.rpc('scc_checkin',{device});
+    if(done)return;
+    if(error)setState(error.message.includes('SCC_BLOCKED')?'blocked':'error');
+    else setState(data===true?'admin':'ok');
+   }catch{if(!done)setState('error');}
+   finally{running=false;}
+  }
+  const visible=()=>{if(!document.hidden)void check();};
+  void check();
+  const timer=setInterval(visible,120000);
+  document.addEventListener('visibilitychange',visible);
+  return()=>{done=true;clearInterval(timer);document.removeEventListener('visibilitychange',visible);};
+ },[]);
+ if(state==='admin'||state==='ok')return <>{state==='admin'&&<AccessPanel/>}{children}</>;
+ return <div className="authPage"><div className="authCard" role="status">
+  {state==='wait'?'Đang kiểm tra quyền truy cập…':state==='blocked'?'Quyền truy cập Web đã bị chặn. Liên hệ quản trị viên.':'Không thể kiểm tra quyền truy cập. Kiểm tra mạng và thử lại.'}
+  {state!=='wait'&&<><button className="soft" onClick={()=>location.reload()}>Thử lại</button>
+  <button className="soft" onClick={()=>void authClient?.auth.signOut({scope:'local'})}>Đăng xuất</button></>}
+ </div></div>;
 }
