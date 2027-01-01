@@ -1,0 +1,24 @@
+{
+  "name": "sochochung",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "test": "node --experimental-strip-types --test packages/core/test/*.test.ts",
+    "test:core": "node --experimental-strip-types --test packages/core/test/*.test.ts",
+    "dev:web": "npm run dev --workspace sochochung-web",
+    "dev:mobile": "npm run start --workspace sochochung-mobile",
+    "build:web": "npm run build --workspace sochochung-web",
+    "check:web": "npm run typecheck --workspace sochochung-web",
+    "check:mobile": "npm run typecheck --workspace sochochung-mobile"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "dependencies": {
+    "qrcode-generator": "1.4.4"
+  }
+}

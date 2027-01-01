@@ -1,6 +1,6 @@
 export type MemberId = string;
 export interface Item { name: string; quantity: number; unitPrice: number }
-export interface Bill { id: string; creatorId: MemberId; participants: MemberId[]; items: Item[]; date: string }
+export interface Bill { id: string; creatorId: MemberId; participants: MemberId[]; items: Item[]; date: string; note?: string; store?: string; receiptUri?: string }
 export interface ConfirmedPayment { id: string; payerId: MemberId; recipientId: MemberId; confirmedAmount: number; status: 'confirmed' }
 export interface Transfer { from: MemberId; to: MemberId; amount: number }
 export interface ParsedLine { original: string; name: string; amount: number | null; note: string }

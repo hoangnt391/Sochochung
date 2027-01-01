@@ -1,0 +1,33 @@
+name: Responsive E2E
+on:
+  push:
+    branches: [main, 'dev/**']
+    paths: ['apps/web/**', 'packages/core/**', 'package.json', '.github/workflows/responsive-e2e.yml']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+concurrency:
+  group: responsive-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  test-responsive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Install Chromium test browser
+        run: npx playwright install --with-deps chromium
+        working-directory: apps/web
+      - name: Build production Web for browser tests
+        run: npm run build:web
+      - name: Responsive and critical user-flow tests
+        run: npm run test:e2e --workspace sochochung-web
+        env:
+          CI: '1'

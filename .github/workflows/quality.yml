@@ -1,18 +1,31 @@
 name: Quality checks
 on:
   push:
-    branches: [main, 'feature/**', 'dev/**']
+    branches: [main, 'dev/**', 'feature/**']
   pull_request:
     branches: [main]
+  workflow_dispatch:
+concurrency:
+  group: quality-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
-  core-unit-tests:
+  test-and-typecheck:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Unit tests (business rules)
-        run: node --experimental-strip-types --test packages/core/test/*.test.ts
+      - name: Install monorepo dependencies
+        run: npm install --no-audit --no-fund
+      - name: Test core business rules
+        run: npm test
+      - name: Check web TypeScript
+        run: npm run check:web
+      - name: Check mobile TypeScript
+        run: npm run check:mobile
+      - name: Build Next.js Web
+        run: npm run build:web

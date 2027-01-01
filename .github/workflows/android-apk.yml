@@ -1,0 +1,100 @@
+name: Android Release APK
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build-apk:
+    name: Build signed Android APK after quality gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CI: '1'
+      EXPO_NO_TELEMETRY: '1'
+      JAVA_TOOL_OPTIONS: '-Xmx4g'
+      EXPO_PUBLIC_SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+      EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      # GitHub's ubuntu-latest already has Android SDK. The old setup-android
+      # action fails on the obsolete SDK package "tools", before building.
+      - name: Detect Android SDK
+        run: |
+          test -d "${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "SDK at ${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          ls "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools"
+      - name: Require configured live backend (no more fake/demo builds)
+        run: |
+          if [ -z "$EXPO_PUBLIC_SUPABASE_URL" ] || [ -z "$EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY" ]; then
+            echo "::error::Missing GitHub Actions variables SUPABASE_URL or SUPABASE_PUBLISHABLE_KEY."
+            echo "::error::Create and migrate the Supabase project first. Do not publish a nonfunctional APK."
+            exit 1
+          fi
+          if [[ "$EXPO_PUBLIC_SUPABASE_URL" != https://*.supabase.co ]]; then
+            echo "::error::SUPABASE_URL must be a valid project URL."
+            exit 1
+          fi
+      - name: Install JavaScript dependencies
+        run: npm install --no-audit --no-fund
+      - name: Check bill/debt/auth rules
+        run: npm test
+      - name: Type-check both Web and Android clients
+        run: |
+          npm run check:web
+          npm run check:mobile
+      - name: Verify Web can be built
+        run: npm run build:web
+      - name: Generate Android native project
+        working-directory: apps/mobile
+        run: npx expo prebuild --platform android --non-interactive --no-install
+      - name: Compile standalone release APK
+        working-directory: apps/mobile/android
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace
+      - name: Sign release APK using persistent owner-controlled key
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
+            echo "::error::Missing persistent Android signing secrets. Configure ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD."
+            echo "::error::Never create a random signing key each build: app updates would fail."
+            exit 1
+          fi
+          RELEASE_DIR="apps/mobile/android/app/build/outputs/apk/release"
+          SOURCE_APK="$(find "$RELEASE_DIR" -maxdepth 1 -name '*release*.apk' ! -name 'sochochung.apk' -print -quit)"
+          test -n "$SOURCE_APK"
+          KEYSTORE="$RUNNER_TEMP/sochochung-release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          chmod 600 "$KEYSTORE"
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          LATEST_BUILD_TOOLS="$(ls "$SDK/build-tools" | sort -V | tail -1)"
+          SIGNER="$SDK/build-tools/$LATEST_BUILD_TOOLS/apksigner"
+          TARGET="$RELEASE_DIR/sochochung.apk"
+          "$SIGNER" sign --ks "$KEYSTORE" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+            --out "$TARGET" "$SOURCE_APK"
+          "$SIGNER" verify --verbose "$TARGET"
+          test -s "$TARGET"
+      - name: Upload APK for direct installation
+        uses: actions/upload-artifact@v4
+        with:
+          name: sochochung-android-release-${{ github.sha }}
+          path: apps/mobile/android/app/build/outputs/apk/release/sochochung.apk
+          if-no-files-found: error
+          retention-days: 14

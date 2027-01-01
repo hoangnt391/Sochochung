@@ -1,0 +1,81 @@
+# Installs and connects to the actual Supabase backend; no demo data.
+# QA builds use the stock Android debug signing identity from Expo Gradle.
+# They must not replace owner-signed production releases.
+name: Android QA APK (real backend)
+on:
+  push:
+    branches: [dev/mobile-web-mvp]
+    paths:
+      - '.github/workflows/android-qa-apk.yml'
+      - 'apps/mobile/**'
+      - 'packages/core/**'
+      - 'apps/web/.env.example'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-qa-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    name: Standalone Android QA APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    env:
+      CI: '1'
+      EXPO_NO_TELEMETRY: '1'
+      JAVA_TOOL_OPTIONS: '-Xmx4g'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Configure real Supabase public connection
+        shell: bash
+        run: |
+          set -euo pipefail
+          set -a
+          source apps/mobile/.env.example
+          set +a
+          test -n "$EXPO_PUBLIC_SUPABASE_URL"
+          test -n "$EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY"
+          test "${EXPO_PUBLIC_SUPABASE_URL#https://}" != "$EXPO_PUBLIC_SUPABASE_URL"
+          echo "EXPO_PUBLIC_SUPABASE_URL=$EXPO_PUBLIC_SUPABASE_URL" >> "$GITHUB_ENV"
+          echo "EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY=$EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY" >> "$GITHUB_ENV"
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Verify business rules and Android types
+        run: |
+          npm test
+          npm run check:mobile
+      - name: Check real Supabase schema and anonymous access
+        run: node scripts/verify-supabase-live.mjs
+      - name: Generate native Android project
+        working-directory: apps/mobile
+        run: npx expo prebuild --platform android --non-interactive --no-install
+      - name: Compile self-contained release-mode QA APK
+        working-directory: apps/mobile/android
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace
+      - name: Verify Android APK identity
+        run: |
+          set -euo pipefail
+          APK="$(find apps/mobile/android/app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)"
+          test -s "$APK"
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          BT="$(ls "$SDK/build-tools" | sort -V | tail -1)"
+          "$SDK/build-tools/$BT/apksigner" verify "$APK"
+          "$SDK/build-tools/$BT/aapt" dump badging "$APK" | head -2
+          mkdir -p out
+          cp "$APK" out/SoChoChung-Android-QA.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SoChoChung-Android-QA-real-Supabase
+          path: out/SoChoChung-Android-QA.apk
+          if-no-files-found: error
+          retention-days: 14

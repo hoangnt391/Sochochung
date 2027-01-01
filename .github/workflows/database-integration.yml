@@ -1,0 +1,65 @@
+name: PostgreSQL RLS Integration
+on:
+  push:
+    branches: [main, 'dev/**']
+    paths:
+      - 'supabase/**'
+      - '.github/workflows/database-integration.yml'
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: postgres-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: sochochung
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d sochochung"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGPORT: '5432'
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: sochochung
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bootstrap mock Supabase auth/storage schemas
+        run: psql -v ON_ERROR_STOP=1 -f supabase/tests/bootstrap.sql
+      - name: Apply real Supabase migration
+        run: |
+          for migration in supabase/migrations/*.sql; do
+            psql -v ON_ERROR_STOP=1 -f "$migration"
+          done
+      - name: Verify RLS, friends, groups, bills and partial confirmation
+        run: psql -v ON_ERROR_STOP=1 -f supabase/tests/core-smoke.sql
+      - name: Verify owner-only names, arbitrary closing dates and debt carry-over
+        run: psql -v ON_ERROR_STOP=1 -f supabase/tests/solo-smoke.sql
+      - name: Verify bank accounts and payment bills
+        run: psql -v ON_ERROR_STOP=1 -f supabase/tests/bank-payment-smoke.sql
+      - name: Verify consolidated SQL does not re-import or modify existing ledger
+        run: |
+          before=$(psql -Atc "select md5(coalesce(string_agg(t::text,',' order by t.id),'')) from public.solo_bills t")
+          psql -v ON_ERROR_STOP=1 -f supabase/setup_all_001_006.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/setup_all_001_006.sql
+          after=$(psql -Atc "select md5(coalesce(string_agg(t::text,',' order by t.id),'')) from public.solo_bills t")
+          test "$before" = "$after"
+          psql -v ON_ERROR_STOP=1 -f supabase/tests/bank-payment-smoke.sql
+      - name: Verify consolidated SQL on a fresh database
+        run: |
+          createdb scc_fresh
+          sed '/^create role /d' supabase/tests/bootstrap.sql | psql -d scc_fresh -v ON_ERROR_STOP=1
+          psql -d scc_fresh -v ON_ERROR_STOP=1 -f supabase/setup_all_001_006.sql
+          psql -d scc_fresh -v ON_ERROR_STOP=1 -f supabase/tests/solo-smoke.sql
+          psql -d scc_fresh -v ON_ERROR_STOP=1 -f supabase/tests/bank-payment-smoke.sql

@@ -1,0 +1,14 @@
+node_modules/
+.next/
+.expo/
+dist/
+build/
+android/
+ios/
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+coverage/
+.DS_Store
